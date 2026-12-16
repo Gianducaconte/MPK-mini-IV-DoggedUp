@@ -21,9 +21,16 @@ static void note(looper_t *l, int pos, int dur, uint8_t ch, int n, int vel)
     looper_insert(l, (uint16_t)((pos + dur) % l->length), ch, (uint8_t)n, 0);
 }
 
-static void compose(looper_t *l, const theory_cfg_t *t, gen_chord_fn chord, uint8_t ch, uint32_t seed, int sparse);
+static void compose(looper_t *l, const theory_cfg_t *t, gen_chord_fn chord, uint8_t ch, uint32_t seed, int sparse, const gen_opts_t *o);
+
+const gen_opts_t GEN_DEFAULTS = { GEN_CHORDS_MELODY, 50, 50, 0, GEN_EUCLID };
 
 bool gen_generate(looper_t *l, const theory_cfg_t *t, gen_chord_fn chord, uint8_t ch, uint32_t seed)
+{
+    return gen_generate_opts(l, t, chord, ch, seed, &GEN_DEFAULTS);
+}
+
+bool gen_generate_opts(looper_t *l, const theory_cfg_t *t, gen_chord_fn chord, uint8_t ch, uint32_t seed, const gen_opts_t *o)
 {
     looper_replace_channel(l, ch);                   /* only this channel's part goes; the others keep playing */
     int start = l->n;                                /* the new part is appended after the other channels' events */
@@ -32,7 +39,7 @@ bool gen_generate(looper_t *l, const theory_cfg_t *t, gen_chord_fn chord, uint8_
     /* compose up to 4 bars, sparser until the whole loop (repeats included) fits in the memory left */
     for (int sparse = 0; sparse < 3; sparse++) {
         l->n = (uint16_t)start; cut = false;
-        compose(l, t, chord, ch, seed, sparse);
+        compose(l, t, chord, ch, seed, sparse, o);
         if (!cut && start + (l->n - start) * reps <= LOOP_MAX_EVENTS - 8) break;
     }
     int base = l->n - start;                         /* repeat the composed bars to fill the loop: one copy per */
@@ -47,7 +54,25 @@ bool gen_generate(looper_t *l, const theory_cfg_t *t, gen_chord_fn chord, uint8_
     return !cut;
 }
 
-static void compose(looper_t *l, const theory_cfg_t *t, gen_chord_fn chord, uint8_t ch, uint32_t seed, int sparse)
+/* note length option: a share of the gap to the next hit (always ending before it, so a voice never overlaps itself) */
+static int len_scaled(int gap, int length)
+{
+    int d = gap * (15 + 85 * length / 100) / 100;
+    if (d > gap - 2) d = gap - 2;
+    return d < 6 ? 6 : d;
+}
+/* hit pattern of a part on the 16 steps of a bar */
+static bool hit(int rhythm, bool melody, int k, int n, int s, int rot)
+{
+    switch (rhythm) {
+    case GEN_STRAIGHT:   return melody ? (s % 2 == 0 && (s / 2) % 8 < k) || s % 4 == 0 : s % (k >= 3 ? 4 : 8) == 0;
+    case GEN_SYNCOPATED: return melody ? arp_euclid_hit((uint8_t)k, 16, (uint16_t)((s + rot + 1) % 16)) && s % 4 != 0
+                                       : (s == 0 || s == 3 || s == 6 || s == 10 || (k >= 3 && (s == 8 || s == 13)));
+    default:             return arp_euclid_hit((uint8_t)k, (uint8_t)n, (uint16_t)((s + rot) % n));
+    }
+}
+
+static void compose(looper_t *l, const theory_cfg_t *t, gen_chord_fn chord, uint8_t ch, uint32_t seed, int sparse, const gen_opts_t *o)
 {
     r = seed | 1;
     static const uint8_t CK[] = { 3, 2, 5, 3, 4 }, CN[] = { 8, 8, 16, 16, 16 };
@@ -55,6 +80,12 @@ static void compose(looper_t *l, const theory_cfg_t *t, gen_chord_fn chord, uint
     int mk = 5 + rr(5), mrot = rr(4);
     if (sparse >= 1) { ck = 2; cn = 8; mk = mk > 6 ? 6 : mk; }          /* fewer stabs, shorter phrases */
     if (sparse >= 2) { ck = 1; cn = 8; mk = 4; }
+    if (o->density != 50) {                          /* more or fewer hits than the mk3 amount */
+        int dd = ((int)o->density - 50) / 12;
+        ck = clampi(ck + dd, 1, cn - 1); mk = clampi(mk + 2 * dd, 1, 15);
+    }
+    bool chords = o->voices != GEN_MONO, melody = o->voices != GEN_POLY;
+    int shift = 12 * clampi(o->reg, -2, 2);
     int bars = l->length / BAR; if (bars < 1) bars = 1;
     int unique = bars > 4 ? 4 : bars;               /* compose up to 4 bars, then repeat them */
     int steps = l->length < BAR ? l->length / STEP : 16;
@@ -65,19 +96,22 @@ static void compose(looper_t *l, const theory_cfg_t *t, gen_chord_fn chord, uint
         uint8_t cnotes[8]; int nc = chord(pad, cnotes);
         /* chord stabs on the euclidean hits */
         int hits[16], nh = 0;
-        for (int s = 0; s < steps; s++) if (arp_euclid_hit((uint8_t)ck, (uint8_t)cn, (uint16_t)((s + crot) % cn))) hits[nh++] = s;
-        for (int h = 0; h < nh; h++) {
+        for (int s = 0; s < steps; s++) if (hit(o->rhythm, false, ck, cn, s, crot)) hits[nh++] = s;
+        if (nh == 0 && o != &GEN_DEFAULTS) hits[nh++] = 0;      /* very sparse + a short loop: still one chord */
+        for (int h = 0; h < nh && chords; h++) {
             int next = h + 1 < nh ? hits[h + 1] : steps;
             int dur = (next - hits[h]) * STEP - 12; if (dur < STEP) dur = STEP;
+            if (o->length != 50) dur = len_scaled((next - hits[h]) * STEP, o->length);
             int vel = 88 + rr(14) - (hits[h] % 4 ? 12 : 0);
-            for (int i = 0; i < nc; i++) note(l, bar0 + hits[h] * STEP, dur, ch, cnotes[i], vel);
+            for (int i = 0; i < nc; i++) note(l, bar0 + hits[h] * STEP, dur, ch, cnotes[i] + shift, vel);
         }
         /* melody: random walk in the scale over the chord, on its own euclidean rhythm */
         if (nc) { int q = quantize(t, cnotes[0]); if (b == 0) deg = note_to_degree(t, q) + scale_size(t->scale); }
         nh = 0;
-        for (int s = 0; s < steps; s++) if (arp_euclid_hit((uint8_t)mk, 16, (uint16_t)((s + mrot) % 16))) hits[nh++] = s;
+        for (int s = 0; s < steps; s++) if (hit(o->rhythm, true, mk, 16, s, mrot)) hits[nh++] = s;
+        if (nh == 0 && !chords) hits[nh++] = 0;                /* a mono line always has a note */
         static const int8_t WALK[] = { -2, -1, -1, 0, 1, 1, 2, 3, -3, 1 };
-        for (int h = 0; h < nh; h++) {
+        for (int h = 0; h < nh && melody; h++) {
             if (rr(100) < 18) continue;              /* breathe */
             deg += WALK[rr(10)];
             int n = t->root + scale_degree_offset(t->scale, deg);
@@ -86,7 +120,8 @@ static void compose(looper_t *l, const theory_cfg_t *t, gen_chord_fn chord, uint
             int next = h + 1 < nh ? hits[h + 1] : steps;
             int dur = (next - hits[h]) * STEP; dur = dur > 2 * STEP ? 2 * STEP : dur - 4;
             if (dur < 12) dur = 12;
-            note(l, bar0 + hits[h] * STEP, dur, ch, n, 72 + rr(26) + (hits[h] % 4 == 0 ? 14 : 0));
+            if (o->length != 50) dur = len_scaled((next - hits[h]) * STEP, o->length);
+            note(l, bar0 + hits[h] * STEP, dur, ch, n + shift, 72 + rr(26) + (hits[h] % 4 == 0 ? 14 : 0));
         }
     }
 }

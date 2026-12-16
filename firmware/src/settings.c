@@ -16,4 +16,7 @@ void settings_defaults(void)
     S.bpm = 120;
     S.clock_src = CLK_AUTO;
     S.din_out = 1;
+    S.fx_speed = 1;
+    S.loop_len = 2;                                  /* 2 bars, as the mk3 */
+    for (int t = 0; t < TRACKS; t++) { S.gen[t] = GEN_DEFAULTS; S.gen_mut[t] = 15; S.gen_evolve[t] = 1; }
 }

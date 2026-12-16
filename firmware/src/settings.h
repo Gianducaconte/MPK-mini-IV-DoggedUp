@@ -2,6 +2,7 @@
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
+#include "gen.h"
 
 typedef enum { VEL_SOFT = 0, VEL_LINEAR, VEL_HARD, VEL_FIXED, VEL_CURVE_COUNT } vel_curve_t;
 typedef enum { CLK_AUTO = 0, CLK_INTERNAL, CLK_SRC_COUNT } clock_src_t;
@@ -24,6 +25,13 @@ typedef struct {
     /* MIDI effects (fx.h) */
     uint8_t  fx_drift, fx_echo, fx_octaver, fx_strum, fx_ratchet, fx_gate, fx_harmony;
     int8_t   fx_shift;
+    uint8_t  fx_speed, fx_accent;                    /* loop speed 0 half / 1 normal / 2 double; accent on/off */
+    /* looper */
+    uint8_t  loop_len, metronome;                    /* index in LOOP_LENS */
+    /* generator, per track (hold the (+) button) */
+    gen_opts_t gen[TRACKS];
+    uint8_t  gen_mut[TRACKS];                        /* mutate amount, % of the notes */
+    uint8_t  gen_evolve[TRACKS];                     /* evolve rate: index in EVOLVE_LAPS (every 1, 2, 4, 8 loops) */
 } settings_t;
 
 extern settings_t S;

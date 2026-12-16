@@ -3,7 +3,9 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+#ifndef LOOP_MAX_EVENTS                    /* the IV build sets a bigger one (Makefile) */
 #define LOOP_MAX_EVENTS 600
+#endif
 #define LOOP_PPQN 96
 #define LOOP_BAR (LOOP_PPQN * 4)
 #define LOOP_HIDDEN 0x80          /* set in ev.ch: removed by undo/clear, kept until committed so it can be restored */

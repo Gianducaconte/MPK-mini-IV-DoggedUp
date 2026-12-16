@@ -1,6 +1,8 @@
-/* MPK mini IV DoggedUp: the play layer (build 0.10). Ported from OPENMPK3's app.c with the IV mapping (.codex/MAPPING.md
- * draft 9): keys (chromatic by default, or the scale), 16 chord pads (BANK B = colour versions of chords 1-8), 16 tracks
- * each on its own MIDI channel, arp, note repeat, tempo, MIDI effects. Looper, generator and patterns come next. */
+/* MPK mini IV DoggedUp: the application (build 0.11). Ported from OPENMPK3's app.c with the IV mapping
+ * (.codex/MAPPING.md draft 9): keys (chromatic by default, or the scale), 16 chord pads (BANK B = colour versions of
+ * chords 1-8), 16 tracks each on its own MIDI channel, arp, note repeat, tempo, MIDI effects, and the looper: every track
+ * records its own part; (+) generates a new part on the current track with that track's generator settings, SHIFT + (+)
+ * mutates it, holding (+) shows the settings (pad 1 = evolve). Patterns and projects come with storage. */
 #include "app.h"
 #include "board.h"
 #include "settings.h"
@@ -8,6 +10,8 @@
 #include "packs.h"
 #include "fx.h"
 #include "midi.h"
+#include "looper.h"
+#include "gen.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -15,6 +19,14 @@ ui_state_t U;
 theory_cfg_t T;
 uint8_t g_scale, g_pack;
 arp_t ARP;
+looper_t LOOP;
+static looper_t SNAP;                                /* the loop before the last generate / mutate / paste (UNDO swaps) */
+
+const uint16_t LOOP_LENS[LOOP_LEN_COUNT] = { LOOP_BAR / 2, LOOP_BAR, 2 * LOOP_BAR, 4 * LOOP_BAR, 8 * LOOP_BAR, 16 * LOOP_BAR };
+const char *const LOOP_LEN_NAMES[LOOP_LEN_COUNT] = { "1/2 bar", "1 bar", "2 bars", "4 bars", "8 bars", "16 bars" };
+const uint8_t EVOLVE_LAPS[4] = { 1, 2, 4, 8 };
+static const char *const VOICES_NAMES[GEN_VOICES_COUNT] = { "Chords+mel", "Mono", "Poly" };
+static const char *const RHYTHM_NAMES[GEN_RHYTHM_COUNT] = { "Euclid", "Straight", "Syncop." };
 
 static const char *const ONOFF[] = { "Off", "On" };
 static const char *const VEL_NAMES[] = { "Soft", "Linear", "Hard", "Fixed" };
@@ -52,19 +64,41 @@ static void note_out(uint8_t ch, uint8_t n, uint8_t v)
 static fx_cfg_t FX = { .out = note_out };
 static uint8_t cur_ch(void) { return S.track_ch[U.track]; }   /* CH_OFF = this track sends nothing */
 
+static void loop_start(void);
+static void popup_track(const char *title, const char *value);
+static void do_copy_paste(void);
+static void do_mutate(bool all);
+static uint8_t evolve_laps[16];                     /* loops counted since each track last evolved */
+/* what the player does on a track: sounds on the track's channel, and gets recorded (the loop stores the track) */
 static uint8_t live_from = FXS_LIVE;
-static void live_note(uint8_t ch, uint8_t n, uint8_t v)
+static void live_note(uint8_t track, uint8_t n, uint8_t v)
 {
-    if (ch >= 16) return;
-    fx_note(ch, n, v, g_ms, live_from);
+    if (v && U.rec_armed) {                          /* armed: the first note starts the loop and the recording */
+        U.rec_armed = false;
+        tempo_restart();
+        loop_start();
+        looper_record(&LOOP, true);
+    }
+    uint8_t ch = S.track_ch[track & 15];
+    if (ch < 16) fx_note(ch, n, v, g_ms, live_from);
+    bool was_full = LOOP.full;
+    looper_input(&LOOP, track, n, v);
+    if (LOOP.full && !was_full) popup("LOOP FULL", "not recording");
+}
+static void loop_out(uint8_t track, uint8_t n, uint8_t v, void *ctx)
+{
+    (void)ctx;
+    uint8_t ch = S.track_ch[track & 15];
+    if (ch < 16) fx_note(ch, n, v, g_ms, FXS_LOOP);
 }
 static void arp_out(uint8_t n, uint8_t v, bool on, void *ctx)
 {
-    (void)ctx; live_from = FXS_ARP; live_note(cur_ch(), n, on ? (v ? v : 1) : 0); live_from = FXS_LIVE;
+    (void)ctx; live_from = FXS_ARP; live_note(U.track, n, on ? (v ? v : 1) : 0); live_from = FXS_LIVE;
 }
 
-/* ------------------------------------------------------------------ voices: remember exactly what each key/pad sent */
-typedef struct { uint8_t notes[8], n, ch, vel; bool to_arp, held; } voice_t;
+/* ------------------------------------------------------------------ voices: remember exactly what each key/pad sent
+ * (and on which track, so a release goes where the note started) */
+typedef struct { uint8_t notes[8], n, ch, vel; bool to_arp, held; } voice_t;   /* ch = track */
 static voice_t kv[25], pv[16];
 
 static void voice_start(voice_t *v, const uint8_t *notes, int n, uint8_t ch, uint8_t vel, bool to_arp)
@@ -109,6 +143,7 @@ static void set_track(int t)
     t = (t + TRACKS) % TRACKS;
     leave_channel(cur_ch(), S.track_ch[t]);
     U.track = (uint8_t)t;
+    looper_new_pass(&LOOP);                          /* recording: each track is a part of its own, so undo takes one */
     char v[24], c[8]; ch_text(c, sizeof c, cur_ch());
     snprintf(v, sizeof v, "T%d  %s", t + 1, c);
     popup("TRACK", v);
@@ -116,6 +151,8 @@ static void set_track(int t)
 static void set_track_channel(int ch)
 {
     uint8_t old = cur_ch();
+    all_notes_off();                                 /* held notes and the loop's sounding ones end on the old channel */
+    looper_release_channel(&LOOP, U.track);
     S.track_ch[U.track] = (uint8_t)clampi(ch, 0, CH_OFF);
     leave_channel(old, cur_ch());
     char v[24], c[8]; ch_text(c, sizeof c, cur_ch());
@@ -194,7 +231,10 @@ static void sync_all(void)
     ARP.octaves = S.arp_octaves; ARP.ratchet = S.arp_ratchet; ARP.euclid_k = 0; ARP.euclid_n = 0;
     ARP.latch = S.arp_latch; ARP.accent = S.arp_accent; ARP.dirty = true;
     FX.drift = S.fx_drift; FX.shift = S.fx_shift; FX.echo = S.fx_echo; FX.octaver = S.fx_octaver; FX.strum_ms = S.fx_strum;
-    FX.ratchet = S.fx_ratchet; FX.gate = S.fx_gate; FX.harmony = S.fx_harmony; FX.thin = 0; FX.accent = 0; FX.euclid = 0;
+    FX.ratchet = S.fx_ratchet; FX.gate = S.fx_gate; FX.harmony = S.fx_harmony; FX.thin = 0; FX.accent = S.fx_accent ? 1 : 0;
+    FX.euclid = 0;
+    if (LOOP.length != LOOP_LENS[S.loop_len % LOOP_LEN_COUNT]) looper_set_length(&LOOP, LOOP_LENS[S.loop_len % LOOP_LEN_COUNT]);
+    LOOP.quant = 0;
     FX.theory = &T;
     g_din_out = S.din_out;
     compute_pad_colours();
@@ -232,8 +272,10 @@ static void key_shift(int key)                       /* SHIFT + key: the labels 
         int i = 0; while (i < 6 && SWING[i] != S.arp_swing) i++;
         S.arp_swing = SWING[(i + 1) % 6]; snprintf(v, sizeof v, "%d%%", S.arp_swing); popup("ARP SWING", v);
     }
-    else if (key < 24) popup(key == 20 ? "COPY PATTERN" : key == 21 ? "COPY TRACK" : key == 22 ? "MUTATE ALL" : "PRINT FX",
-                             "with the looper");
+    else if (key == 20) popup("COPY PATTERN", "with storage");
+    else if (key == 21) { do_copy_paste(); return; }
+    else if (key == 22) { do_mutate(true); return; }
+    else if (key == 23) popup("PRINT FX", "coming later");
     else { S.clock_src = (uint8_t)((S.clock_src + 1) % CLK_SRC_COUNT); popup("CLOCK SOURCE", CLK_NAMES[S.clock_src]); }
     sync_all();
 }
@@ -243,22 +285,243 @@ static void key_on(int key, uint8_t vel)
     if (U.shift) { key_shift(key); return; }
     uint8_t note = (uint8_t)(T.keymap == KEYMAP_SPREAD ? spread_key_note(&T, key, S.octave) : map_key_note(&T, key_note(key)));
     voice_stop(&kv[key]);
-    voice_start(&kv[key], &note, 1, cur_ch(), curve(vel), S.arp_on);
+    voice_start(&kv[key], &note, 1, U.track, curve(vel), S.arp_on);
     U.last_note = note; U.note_until = g_ms + 900;
 }
 static void key_off(int key) { voice_stop(&kv[key]); }
 
 static void pad_on(int pad, uint8_t vel)
 {
+    if (U.gen_hold) {                                /* holding (+): pad 1 = evolve this track, pad 2 = accent */
+        U.gen_used = true;
+        if ((pad & 7) == 0) {
+            U.evolve ^= (uint16_t)(1u << U.track); evolve_laps[U.track] = 0;
+            popup_track("EVOLVE", (U.evolve >> U.track & 1) ? "On" : "Off");
+        } else if ((pad & 7) == 1) { S.fx_accent ^= 1; popup("ACCENT", ONOFF[S.fx_accent]); }
+        return;
+    }
     if (U.shift) { char v[24]; snprintf(v, sizeof v, "P%d: with storage", pad + 1); popup("PATTERN", v); return; }
     uint8_t notes[8]; char name[16];
     int n = pad_notes(pad, notes, name);
     if (S.full_level) vel = 127;
     voice_stop(&pv[pad]);
-    voice_start(&pv[pad], notes, n, cur_ch(), curve(vel), S.arp_on);
+    voice_start(&pv[pad], notes, n, U.track, curve(vel), S.arp_on);
     snprintf(U.chord_name, sizeof U.chord_name, "%s", name);
     U.chord_fn = pad_fn[pad];
     U.chord_until = g_ms + 1500;
+}
+
+/* ------------------------------------------------------------------ looper transport (OPENMPK3's, unchanged in spirit)
+ * The loop position is an accumulator of 96 PPQN units, advanced on every clock tick by 4 (2 at half time, 8 at double
+ * time). Loop start, MIDI Start/Continue/SPP set it, so with an external clock the loop stays on the external bars.
+ * Stutter remaps it onto a short repeating slice. */
+static const uint8_t STUTTER_LEN[5] = { 0, 96, 48, 24, 12 };   /* 96 PPQN units: off, 1/4, 1/8, 1/16, 1/32 */
+static const char *const STUTTER_NAMES[5] = { "Off", "1/4", "1/8", "1/16", "1/32" };
+static const char *const SPEED_NAMES[3] = { "Half time", "Normal", "Double time" };
+static uint8_t stutter;
+static int32_t loop_acc;
+static uint32_t loop_acc_ms, stut_start;
+static bool loop_hold;
+static int32_t cue_acc; static bool cue_hold;
+static uint16_t last_raw;
+static uint32_t loop_step(void) { return S.fx_speed == 0 ? 2 : S.fx_speed == 2 ? 8 : 4; }
+static int32_t loop_frac(void)
+{
+    if (loop_hold) return 0;
+    uint32_t mpt = tempo_ms_per_tick(); if (!mpt) mpt = 1;
+    uint32_t st = loop_step(), frac = (g_ms - loop_acc_ms) * st / mpt; if (frac > st - 1) frac = st - 1;
+    return (int32_t)frac;
+}
+static uint16_t loop_raw_now(void)
+{
+    int32_t p = (loop_acc + loop_frac()) % (int32_t)LOOP.length;
+    return (uint16_t)(p < 0 ? p + LOOP.length : p);
+}
+static uint16_t loop_now(void)
+{
+    uint16_t raw = loop_raw_now();
+    if (!stutter) return raw;
+    uint32_t L = STUTTER_LEN[stutter], off = ((uint32_t)raw + LOOP.length - stut_start) % LOOP.length;
+    return (uint16_t)((stut_start + off % L) % LOOP.length);
+}
+static void stutter_set(uint8_t s)
+{
+    if (s == stutter) return;
+    uint16_t raw = loop_raw_now();
+    if (s) stut_start = (raw / STUTTER_LEN[s]) * STUTTER_LEN[s];
+    stutter = s;
+    if (!s && LOOP.playing) looper_jump(&LOOP, raw);
+}
+static void loop_start_at(int32_t acc, bool hold)
+{
+    if (LOOP.playing) looper_jump(&LOOP, 0); else looper_play(&LOOP, true);
+    loop_acc = acc; loop_acc_ms = g_ms; loop_hold = hold; stutter = 0;
+    uint16_t now = loop_now();
+    last_raw = now;
+    LOOP.pos = (uint16_t)((now + LOOP.length - 1) % LOOP.length);
+    looper_advance(&LOOP, now);
+}
+static void loop_start(void) { loop_start_at(0, false); }
+static void loop_seek(int32_t acc, bool hold)
+{
+    int32_t len = LOOP.length, want = acc % len; if (want < 0) want += len;
+    int32_t d = (int32_t)loop_raw_now() - want;
+    if (d > len / 2) d -= len; else if (d < -len / 2) d += len;
+    int32_t tol = 2 * (int32_t)loop_step();
+    if (d < -tol || d > tol) loop_start_at(acc, hold);
+}
+static void loop_moved(void)
+{
+    if (!LOOP.playing) return;
+    looper_jump(&LOOP, loop_now());
+    last_raw = loop_raw_now();
+}
+static uint16_t loop_channels(void)                  /* MIDI channels the loop and the current track use */
+{
+    uint16_t m = cur_ch() < 16 ? (uint16_t)(1u << cur_ch()) : 0;
+    for (int i = 0; i < LOOP.n; i++)
+        if (looper_ev_visible(&LOOP.ev[i])) { uint8_t c = S.track_ch[LOOP.ev[i].ch & 15]; if (c < 16) m |= (uint16_t)(1u << c); }
+    return m;
+}
+static bool track_has_notes(uint8_t t)
+{
+    for (int i = 0; i < LOOP.n; i++) if (LOOP.ev[i].ch == t) return true;   /* hidden events carry a flag: never match */
+    return false;
+}
+bool app_track_has_notes(int t) { return track_has_notes((uint8_t)(t & 15)); }
+static int gen_chord(int pad, uint8_t *out) { char nm[16]; return pad_notes(pad, out, nm); }
+static void evolve_lap(void)                         /* at every loop wrap: evolving tracks change a little */
+{
+    if (LOOP.recording || !U.evolve) return;
+    for (int t = 0; t < TRACKS; t++) {
+        if (!(U.evolve >> t & 1) || !track_has_notes((uint8_t)t)) continue;
+        if (++evolve_laps[t] < EVOLVE_LAPS[S.gen_evolve[t] & 3]) continue;
+        evolve_laps[t] = 0;
+        int pct = S.gen_mut[t] / 2; if (pct < 4) pct = 4;
+        gen_mutate(&LOOP, &T, (uint8_t)t, pct, g_ms * 2246822519u + LOOP.edits + (uint32_t)t);
+    }
+}
+static void loop_update_inner(void)
+{
+    uint16_t raw = loop_raw_now();
+    if (raw < last_raw) evolve_lap();
+    last_raw = raw;
+    uint16_t now = loop_now();
+    if (stutter && now < LOOP.pos && LOOP.pos - now < LOOP.length / 2)
+        LOOP.pos = (uint16_t)((stut_start + LOOP.length - 1) % LOOP.length);
+    looper_advance(&LOOP, now);
+}
+static void loop_update(void)                        /* loop events landing together are strummed as one chord */
+{
+    if (!LOOP.playing) return;
+    fx_group_begin();
+    loop_update_inner();
+    fx_group_end(g_ms);
+}
+static void loop_stop(void)
+{
+    uint16_t chans = loop_channels();
+    cue_acc = loop_acc; cue_hold = loop_hold;        /* where SHIFT + PLAY (continue) picks up */
+    looper_play(&LOOP, false); stutter = 0;
+    fx_panic(); midi_panic(chans);
+}
+
+/* ------------------------------------------------------------------ undo / redo
+ * UNDO takes back the last part (a recording pass, a generated part, a paste, a clear) and REDO (SHIFT + UNDO) brings
+ * it back. Generate, mutate and paste keep a copy of the loop as it was (SNAP); UNDO swaps the two, REDO swaps back.
+ * Clear and plain parts use the looper's own hidden events. Anything else touched closes the window. */
+enum { UNDO_NONE = 0, UNDO_PASS, UNDO_CLEAR, UNDO_SNAP };
+static uint8_t undo_kind;
+static bool undone;                                  /* the last action is currently taken back */
+static void snap_take(void)
+{
+    looper_commit(&LOOP);
+    looper_new_pass(&LOOP);
+    memcpy(SNAP.ev, LOOP.ev, sizeof(loop_ev_t) * LOOP.n);
+    SNAP.n = LOOP.n; SNAP.hidden = LOOP.hidden; SNAP.layer = LOOP.layer;
+    undo_kind = UNDO_SNAP; undone = false;
+}
+static void snap_swap(void)
+{
+    for (int t = 0; t < TRACKS; t++) looper_release_channel(&LOOP, (uint8_t)t);
+    uint16_t n = LOOP.n > SNAP.n ? LOOP.n : SNAP.n;
+    for (int i = 0; i < n; i++) { loop_ev_t e = LOOP.ev[i]; LOOP.ev[i] = SNAP.ev[i]; SNAP.ev[i] = e; }
+    uint16_t t16 = LOOP.n; LOOP.n = SNAP.n; SNAP.n = t16;
+    t16 = LOOP.hidden; LOOP.hidden = SNAP.hidden; SNAP.hidden = t16;
+    uint8_t t8 = LOOP.layer; LOOP.layer = SNAP.layer; SNAP.layer = t8;
+    LOOP.full = false; LOOP.edits++;
+}
+static void undo_close(void) { if (undo_kind) { looper_commit(&LOOP); undo_kind = UNDO_NONE; undone = false; } }
+static void do_undo(void)
+{
+    if (undo_kind == UNDO_SNAP && !undone) { snap_swap(); undone = true; popup_track("UNDO", "back as it was"); return; }
+    if (undo_kind == UNDO_CLEAR && !undone) { looper_restore(&LOOP); undone = true; popup_track("UNDO", "notes back"); return; }
+    if (looper_undo(&LOOP)) { undo_kind = UNDO_PASS; undone = true; popup_track("UNDO", "last part"); }
+    else popup("UNDO", "nothing to undo");
+}
+static void do_redo(void)
+{
+    if (!undone) { popup("REDO", "nothing to redo"); return; }
+    if (undo_kind == UNDO_SNAP) snap_swap();
+    else if (undo_kind == UNDO_CLEAR) looper_clear_channel(&LOOP, U.track);
+    else looper_restore(&LOOP);
+    undone = false;
+    popup_track("REDO", "done");
+}
+
+/* ------------------------------------------------------------------ generator, mutate, evolve, copy / paste */
+static void popup_track(const char *title, const char *value)   /* popup tagged with the track, top right */
+{
+    popup(title, value); snprintf(U.pop_tag, sizeof U.pop_tag, "T%d", U.track + 1);
+}
+static void do_generate(void)
+{
+    snap_take();
+    bool whole = gen_generate_opts(&LOOP, &T, gen_chord, U.track, g_ms * 2654435761u + LOOP.edits, &S.gen[U.track]);
+    if (!LOOP.playing) loop_start();
+    popup_track(whole ? "GENERATE" : "LOOP FULL", whole ? "new part" : "part cut short");
+}
+static void do_mutate(bool all)
+{
+    if (!all && !track_has_notes(U.track)) { popup_track("MUTATE", "track empty"); return; }
+    snap_take();
+    for (int t = 0; t < TRACKS; t++)
+        if ((all || t == U.track) && track_has_notes((uint8_t)t))
+            gen_mutate(&LOOP, &T, (uint8_t)t, S.gen_mut[t], g_ms * 2246822519u + LOOP.edits + (uint32_t)t);
+    if (all) popup("MUTATE ALL", "every track varied"); else popup_track("MUTATE", "varied");
+}
+static void do_clear_track(void)
+{
+    if (!track_has_notes(U.track)) { popup_track("CLEAR TRACK", "already empty"); return; }
+    looper_clear_channel(&LOOP, U.track);
+    undo_kind = UNDO_CLEAR; undone = false;
+    popup_track("CLEAR TRACK", "UNDO brings it back");
+}
+#define CLIP_MAX 800
+static struct { uint16_t pos; uint8_t note, vel; } clip[CLIP_MAX];
+static uint16_t clip_n, clip_len;
+static int8_t clip_from = -1;                        /* the track copied from, -1 = nothing copied */
+static void do_copy_paste(void)                      /* SHIFT + EDIT key: once = copy the track, again = paste */
+{
+    if (clip_from < 0 || clip_from == U.track) {
+        clip_n = 0; clip_len = LOOP.length;
+        for (int i = 0; i < LOOP.n && clip_n < CLIP_MAX; i++)
+            if (LOOP.ev[i].ch == U.track) { clip[clip_n].pos = LOOP.ev[i].pos; clip[clip_n].note = LOOP.ev[i].note; clip[clip_n].vel = LOOP.ev[i].vel; clip_n++; }
+        if (!clip_n) { popup_track("COPY TRACK", "track empty"); clip_from = -1; return; }
+        clip_from = (int8_t)U.track;
+        popup_track("COPY TRACK", "go to a track, press again");
+        U.pop_until = g_ms + 3000;
+        return;
+    }
+    snap_take();
+    looper_replace_channel(&LOOP, U.track);
+    for (int i = 0; i < clip_n && LOOP.n < LOOP_MAX_EVENTS - 8; i++)
+        looper_insert(&LOOP, (uint16_t)(clip[i].pos % LOOP.length), U.track, clip[i].note, clip[i].vel);
+    looper_new_pass(&LOOP);
+    char v[24]; snprintf(v, sizeof v, "T%d -> T%d", clip_from + 1, U.track + 1);
+    clip_from = -1;
+    if (!LOOP.playing) loop_start();
+    popup("PASTE TRACK", v);
 }
 
 /* ------------------------------------------------------------------ knobs */
@@ -305,9 +568,50 @@ int arp_page_item(int k, const char **name, char *value, int vlen)
     return 8;
 }
 
+int gen_page_item(int k, const char **name, char *value, int vlen)
+{
+    static const char *const N[8] = { "VOICES", "LENGTH", "DENSITY", "REGISTER", "RHYTHM", "MUTATE", "BARS", "EVOLVE" };
+    const gen_opts_t *g = &S.gen[U.track];
+    *name = N[k & 7];
+    switch (k) {
+    case 0: snprintf(value, (size_t)vlen, "%s", VOICES_NAMES[g->voices % GEN_VOICES_COUNT]); break;
+    case 1: snprintf(value, (size_t)vlen, "%d%%", g->length); break;
+    case 2: snprintf(value, (size_t)vlen, "%d%%", g->density); break;
+    case 3: snprintf(value, (size_t)vlen, "%+d oct", g->reg); break;
+    case 4: snprintf(value, (size_t)vlen, "%s", RHYTHM_NAMES[g->rhythm % GEN_RHYTHM_COUNT]); break;
+    case 5: snprintf(value, (size_t)vlen, "%d%%", S.gen_mut[U.track]); break;
+    case 6: snprintf(value, (size_t)vlen, "%s", LOOP_LEN_NAMES[S.loop_len % LOOP_LEN_COUNT]); break;
+    default: snprintf(value, (size_t)vlen, "every %d", EVOLVE_LAPS[S.gen_evolve[U.track] & 3]); break;
+    }
+    return 8;
+}
+
+static void set_loop_len(uint8_t i)
+{
+    S.loop_len = i;
+    looper_set_length(&LOOP, LOOP_LENS[S.loop_len % LOOP_LEN_COUNT]);
+    loop_moved();
+}
+
 static void knob(int k, int d)
 {
     char v[24];
+    if (U.gen_hold) {                                /* holding (+): this track's generator settings */
+        gen_opts_t *g = &S.gen[U.track];
+        uint8_t b;
+        U.gen_used = true;
+        switch (k) {
+        case 0: step_enum(k, d, &g->voices, 0, GEN_VOICES_COUNT - 1); break;
+        case 1: g->length = (uint8_t)clampi(g->length + d * 5, 0, 100); break;
+        case 2: g->density = (uint8_t)clampi(g->density + d * 5, 0, 100); break;
+        case 3: b = (uint8_t)(g->reg + 2); if (step_enum(k, d, &b, 0, 4)) g->reg = (int8_t)(b - 2); break;
+        case 4: step_enum(k, d, &g->rhythm, 0, GEN_RHYTHM_COUNT - 1); break;
+        case 5: S.gen_mut[U.track] = (uint8_t)clampi(S.gen_mut[U.track] + d * 5, 5, 60); break;
+        case 6: b = S.loop_len; if (step_enum(k, d, &b, 0, LOOP_LEN_COUNT - 1)) set_loop_len(b); break;
+        case 7: step_enum(k, d, &S.gen_evolve[U.track], 0, 3); break;
+        }
+        return;
+    }
     if (U.arp_page) {                                /* the printed arp labels */
         uint8_t b;
         switch (k) {
@@ -341,8 +645,8 @@ static void knob(int k, int d)
         case 5: step_enum(k, d, &S.fx_ratchet, 0, 4);
                 if (S.fx_ratchet) snprintf(v, sizeof v, "x%d", S.fx_ratchet + 1); else snprintf(v, sizeof v, "Off");
                 popup("RATCHET", v); break;
-        case 6: popup("STUTTER", "with the looper"); break;
-        case 7: popup("LOOP SPEED", "with the looper"); break;
+        case 6: { uint8_t st = stutter; step_enum(k, d, &st, 0, 4); stutter_set(st); popup("STUTTER", STUTTER_NAMES[stutter]); } return;
+        case 7: step_enum(k, d, &S.fx_speed, 0, 2); popup("LOOP SPEED", SPEED_NAMES[S.fx_speed]); break;
         }
         sync_all();
         return;
@@ -355,7 +659,7 @@ static void knob(int k, int d)
     case 4: { uint8_t ch = cur_ch(); if (step_enum(k, d, &ch, 0, CH_OFF)) set_track_channel(ch);
               else { char c[8]; ch_text(c, sizeof c, cur_ch()); snprintf(v, sizeof v, "T%d  %s", U.track + 1, c); popup("TRACK CHANNEL", v); } } break;
     case 5: step_enum(k, d, &S.fx_harmony, 0, HARM_COUNT - 1); popup("SHADOW HARMONY", HARMONY_NAMES[S.fx_harmony]); break;
-    case 6: popup("BARS", "with the looper"); break;
+    case 6: { uint8_t b = S.loop_len; if (step_enum(k, d, &b, 0, LOOP_LEN_COUNT - 1)) { set_loop_len(b); popup("BARS", LOOP_LEN_NAMES[S.loop_len]); } } return;
     case 7: S.bpm = (uint16_t)clampi(S.bpm + d, 40, 300); snprintf(v, sizeof v, "%d BPM", S.bpm); popup("TEMPO", v); break;
     }
     sync_all();
@@ -394,6 +698,10 @@ static void button(int b, bool down)
 {
     char v[24];
     if (b == BTN_SHIFT) { U.shift = down; return; }
+    if (b == BTN_OVERDUB && !down) {                 /* (+) released: a tap generates, a hold only set things */
+        if (U.gen_hold) { U.gen_hold = false; if (!U.gen_used) do_generate(); }
+        return;
+    }
     if (!down) return;
     if (U.menu_open) {                               /* menu: - / + change the value, push or SHIFT closes */
         if (b == BTN_MINUS || b == BTN_PLUS) { menu_adjust(U.menu_sel, b == BTN_PLUS ? 1 : -1); return; }
@@ -424,7 +732,7 @@ static void button(int b, bool down)
         S.note_repeat ^= 1; snprintf(v, sizeof v, "%s %s", ONOFF[S.note_repeat], ARP_RATE_NAMES[S.repeat_rate]); popup("NOTE REPEAT", v);
         break;
     case BTN_TAP:
-        if (U.shift) { popup("METRONOME", "with the looper"); break; }
+        if (U.shift) { S.metronome ^= 1; popup("METRONOME", S.metronome ? "On (channel 10)" : "Off"); break; }
         tempo_tap();
         break;
     case BTN_BANK:
@@ -439,9 +747,30 @@ static void button(int b, bool down)
     case BTN_PLUGIN:
         if (U.shift) popup("LOAD", "with storage");
         break;
-    case BTN_UNDO: case BTN_LOOP: case BTN_PLAY: case BTN_RECORD: case BTN_OVERDUB:
-        popup(b == BTN_OVERDUB ? "GENERATE" : "LOOPER", "next build");
+    case BTN_UNDO:
+        if (U.shift) do_redo(); else do_undo();
         break;
+    case BTN_LOOP:
+        if (U.shift) do_clear_track();
+        break;
+    case BTN_PLAY:
+        if (U.shift) {                               /* CONTINUE: from where it stopped */
+            if (!LOOP.playing) { U.rec_armed = false; loop_start_at(cue_acc, cue_hold); popup("LOOPER", "Continue"); }
+            break;
+        }
+        if (LOOP.playing) { loop_stop(); popup("LOOPER", "Stop"); }
+        else { U.rec_armed = false; loop_start(); popup("LOOPER", looper_empty(&LOOP) ? "Play (empty)" : "Play"); }
+        break;
+    case BTN_RECORD:
+        if (U.shift) { popup("QUANTIZE", "coming later"); break; }
+        if (!LOOP.playing) { U.rec_armed = !U.rec_armed; popup("RECORD", U.rec_armed ? "Armed: play!" : "Disarmed"); break; }
+        looper_record(&LOOP, !LOOP.recording);
+        popup_track("RECORD", LOOP.recording ? "Overdub" : "Rec off");
+        break;
+    case BTN_OVERDUB:                                /* (+): tap = generate (on release), SHIFT = mutate, hold = settings */
+        if (U.shift) { do_mutate(false); break; }
+        U.gen_hold = true; U.gen_used = false; U.gen_since = g_ms;
+        return;
     }
     sync_all();
 }
@@ -449,6 +778,13 @@ static void button(int b, bool down)
 /* ------------------------------------------------------------------ events */
 void app_event(const input_ev_t *e)
 {
+    switch (e->type) {                               /* anything else touched closes the undo window */
+    case EV_KEY_ON: undo_close(); break;
+    case EV_PAD_ON: if (!U.gen_hold && !U.shift) undo_close(); break;
+    case EV_KNOB:   if (!U.gen_hold || e->a == 6) undo_close(); break;
+    case EV_BTN_DOWN: if (e->a != BTN_SHIFT && e->a != BTN_UNDO && e->a != BTN_OVERDUB) undo_close(); break;
+    default: break;
+    }
     switch (e->type) {
     case EV_KEY_ON:  key_on(e->a, e->b); break;
     case EV_KEY_OFF: key_off(e->a); break;
@@ -473,8 +809,20 @@ void app_midi_in(const uint8_t p[4])
 {
     switch (p[1]) {
     case 0xF8: tempo_midi_clock(); break;
-    case 0xFA: tempo_ext_start(); arp_reset_phase(&ARP); break;
-    case 0xF2: tempo_song_position((uint16_t)(p[2] | (p[3] << 7))); break;
+    case 0xFA: case 0xFB:                            /* Start / Continue */
+        if (p[1] == 0xFA) { tempo_ext_start(); arp_reset_phase(&ARP); cue_acc = 0; cue_hold = true; }
+        if (LOOP.playing) loop_seek(cue_acc, cue_hold);
+        else if (U.loop_resume) { U.loop_resume = false; loop_start_at(cue_acc, cue_hold); }
+        break;
+    case 0xFC:                                       /* Stop: pause the loop, resume on the next Start */
+        if (LOOP.playing) { loop_stop(); U.loop_resume = true; }
+        break;
+    case 0xF2: {                                     /* Song Position Pointer (in 16ths) */
+        uint16_t spp = (uint16_t)(p[2] | (p[3] << 7));
+        tempo_song_position(spp);
+        cue_acc = (int32_t)spp * 6 * (int32_t)loop_step(); cue_hold = true;
+        if (LOOP.playing && tempo_external()) loop_seek(cue_acc, true);
+        break; }
     default: break;
     }
 }
@@ -502,7 +850,12 @@ static void leds(void)
     led_set(LED_SHIFT, U.shift ? LED_MAX : DIM);
     led_set(BTN_LEDS[BTN_MINUS][0], DIM);
     led_set(BTN_LEDS[BTN_PLUS][0], DIM);
-    for (int b = BTN_UNDO; b <= BTN_OVERDUB; b++) if (b != BTN_ENC && BTN_LEDS[b][0] != NO_LED) led_set(BTN_LEDS[b][0], 1);
+    bool beat = (tc % 24) < 4;
+    led_set(BTN_LEDS[BTN_RECORD][0], LOOP.recording ? (beat ? LED_MAX : 10) : U.rec_armed ? (((g_ms / 120) & 1) ? LED_MAX : 0) : DIM);
+    led_set(BTN_LEDS[BTN_PLAY][0], LOOP.playing ? (beat ? LED_MAX : 12) : DIM);
+    led_set(BTN_LEDS[BTN_UNDO][0], (undo_kind && !undone) || LOOP.n ? 8 : DIM);
+    led_set(LED_LOOP, track_has_notes(U.track) ? (LOOP.playing && LOOP.pos < 24 ? LED_MAX : 10) : DIM);
+    led_set(BTN_LEDS[BTN_OVERDUB][0], U.gen_hold ? LED_MAX : (U.evolve >> U.track & 1) ? (((g_ms / 400) & 1) ? LED_MAX : 6) : DIM);
     led_set(BTN_LEDS[BTN_PLUGIN][0], 0); led_set(BTN_LEDS[BTN_PLUGIN][1], 1);
 }
 
@@ -513,6 +866,9 @@ void app_init(void)
     arp_init(&ARP, arp_out, NULL);
     ARP.theory = &T;
     fx_init(&FX);
+    looper_init(&LOOP, loop_out, NULL);
+    looper_init(&SNAP, loop_out, NULL);
+    looper_set_length(&LOOP, LOOP_LENS[S.loop_len % LOOP_LEN_COUNT]);
     sync_all();
 }
 
@@ -523,7 +879,14 @@ void app_poll(void)
     for (int i = 0; i < ticks; i++) {
         uint32_t tc = tempo_tick_count();
         ARP.tick_ms = tempo_ms_per_tick();
+        if (loop_hold) loop_hold = false; else loop_acc += (int32_t)loop_step();
+        loop_acc_ms = g_ms;
         if (tc % 6 == 0) fx_step16((uint8_t)((tc / 6) & 15), g_ms);
+        if (S.metronome && (LOOP.playing || U.rec_armed)) {   /* click on channel 10: high on the bar, low on beats */
+            if (tc % 24 == 0) midi3(0x99, tc % 96 == 0 ? 76 : 77, tc % 96 == 0 ? 120 : 80);
+            if (tc % 24 == 3) { midi3(0x89, 76, 0); midi3(0x89, 77, 0); }
+        }
+        loop_update();
         if (U.arp_sync && tc % 96 == 0) arp_reset_phase(&ARP);
         if (S.arp_on) arp_tick(&ARP, g_ms);
         if (S.note_repeat && ++repeat_tick >= ARP_RATE_TICKS[S.repeat_rate]) {   /* held pads strike again */
@@ -536,6 +899,7 @@ void app_poll(void)
         }
         if (S.clock_out && !tempo_external()) midi1(0xF8);
     }
+    loop_update();
     arp_poll(&ARP, g_ms);
     FX.echo_ms = tempo_ms_per_tick() * 18;           /* dotted 1/8 */
     FX.ratchet_ms = tempo_ms_per_tick() * 3;         /* 1/32 */

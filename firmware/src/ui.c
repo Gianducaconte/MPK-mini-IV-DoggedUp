@@ -30,10 +30,22 @@ static void top_bar(void)
     uint8_t ch = S.track_ch[U.track];
     if (ch < 16) snprintf(b, sizeof b, "T%d CH%d", U.track + 1, ch + 1); else snprintf(b, sizeof b, "T%d OFF", U.track + 1);
     gfx_text(3, 3, b, 1, WHITE);
+    bool beat = (tempo_tick_count() % 24) < 4;
     snprintf(b, sizeof b, "%d%s", tempo_bpm_display(), tempo_external() ? "e" : "");
     int w = gfx_text_width(b, 1);
-    gfx_text(LCD_W - w - 3, 3, b, 1, (tempo_tick_count() % 24) < 4 ? ORANGE : WHITE);
-    if (S.arp_on) gfx_text(LCD_W - w - 30, 3, "ARP", 1, CYAN);
+    gfx_text(LCD_W - w - 3, 3, b, 1, beat ? ORANGE : WHITE);
+    const char *st = U.rec_armed ? "ARM" : LOOP.recording ? "REC" : LOOP.playing ? "PLAY" : NULL;
+    int x = LCD_W - w - 8;
+    if (st) {
+        uint16_t c = LOOP.recording || U.rec_armed ? RGB(230, 40, 40) : RGB(40, 170, 70);
+        int sw = gfx_text_width(st, 1) + 4;
+        x -= sw;
+        if (!(U.rec_armed && ((g_ms / 150) & 1))) gfx_fill(x, 1, sw, 11, c);
+        gfx_text(x + 2, 3, st, 1, WHITE);
+        x -= 4;
+    }
+    if (S.arp_on) gfx_text(x - 18, 3, "ARP", 1, CYAN);
+    if (LOOP.playing) gfx_fill(0, 12, (int)((uint32_t)LOOP.pos * LCD_W / LOOP.length), 1, ORANGE);   /* loop progress */
     if (!usb_mounted()) gfx_fill(LCD_W - 2, 0, 2, 13, RGB(255, 60, 60));          /* no USB host: red edge */
 }
 
@@ -59,6 +71,33 @@ static void sound_label(int y)                       /* "STYLE 042 Lo-Fi 2" or "
     gfx_text(3, y, b, 1, GREY);
 }
 
+/* 16 small boxes: tracks with notes filled, evolving ones in orange, the current one framed */
+static void track_row(int y)
+{
+    for (int t = 0; t < 16; t++) {
+        int x = 2 + t * 10;
+        bool has = app_track_has_notes(t), evo = U.evolve >> t & 1;
+        uint16_t c = evo ? ORANGE : has ? CYAN : RGB(40, 40, 40);
+        if (t == U.track) gfx_fill(x - 1, y - 1, 10, 8, WHITE);
+        gfx_fill(x, y, 8, 6, c);
+    }
+}
+
+static void gen_page_draw(void)
+{
+    char t[24]; snprintf(t, sizeof t, "GENERATOR  T%d", U.track + 1);
+    gfx_fill(0, 0, LCD_W, 13, RGB(110, 60, 0));
+    gfx_text(3, 3, t, 1, WHITE);
+    gfx_text(LCD_W - 40, 3, (U.evolve >> U.track & 1) ? "EVOLVE" : "", 1, ORANGE);
+    for (int k = 0; k < 8; k++) {
+        const char *name; char val[16];
+        gen_page_item(k, &name, val, sizeof val);
+        int x = (k & 3) * 40 + 2, y = k < 4 ? 17 : 47;
+        gfx_text(x, y, name, 1, GREY);
+        gfx_text(x, y + 11, val, 1, WHITE);
+    }
+}
+
 static void home(void)
 {
     const char *root = NOTE_NAMES[S.root];
@@ -67,8 +106,7 @@ static void home(void)
     int sc = fit_scale(name, LCD_W - x - 3, 2);
     gfx_text(x, sc == 2 ? 24 : 27, name, sc, WHITE);
     sound_label(48);
-    const char *km = S.keymap == KEYMAP_CHROMATIC ? "keys: chromatic" : S.keymap == KEYMAP_SPREAD ? "keys: in scale" : "keys: white = scale";
-    gfx_text(3, 58, km, 1, DIM);
+    track_row(59);
 }
 
 /* one octave of keys: scale tones dotted, sounding pitch classes lit */
@@ -154,6 +192,7 @@ void ui_draw(void)
     gfx_clear(BG);
     if (U.menu_open) { menu_draw(); return; }
     if (U.arp_page) { arp_page_draw(); return; }
+    if (U.gen_hold && (U.gen_used || g_ms - U.gen_since > 300)) { gen_page_draw(); return; }
     top_bar();
     if ((int32_t)(U.pop_until - g_ms) > 0) popup_draw();
     else if (app_pad_held() || (int32_t)(U.chord_until - g_ms) > 0) chord_view();

@@ -7,7 +7,7 @@ OBJCOPY = $(CROSS)objcopy
 SIZE    = $(CROSS)size
 TUSB    = lib/tinyusb/src
 AT32    = lib/at32f402_405
-VERSION ?= 00.10
+VERSION ?= 00.11
 
 # The define names the part for Artery's header. AT32F405RCT7_7 (LQFP64 7x7, 256 KiB) is the superset of the F402
 # registers; nothing here uses the F405-only high-speed USB, so the same build runs on either chip.
@@ -17,7 +17,7 @@ SRCS = $(wildcard src/*.c) $(wildcard core/*.c) \
        $(TUSB)/class/midi/midi_device.c $(TUSB)/portable/synopsys/dwc2/dcd_dwc2.c $(TUSB)/portable/synopsys/dwc2/dwc2_common.c
 INC  = -Isrc -Icore -I$(TUSB) -I$(AT32)/cmsis -I$(AT32)/drivers/inc
 CFLAGS = $(MCU) -Os -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter -ffunction-sections -fdata-sections \
-         -DAT32F405RCT7_7 -DUSE_STDPERIPH_DRIVER -DCFG_TUSB_MCU=OPT_MCU_AT32F402_405 -MMD -MP $(INC)
+         -DAT32F405RCT7_7 -DUSE_STDPERIPH_DRIVER -DCFG_TUSB_MCU=OPT_MCU_AT32F402_405 -DLOOP_MAX_EVENTS=2500 -MMD -MP $(INC)
 LDFLAGS = $(MCU) -T ld/app.ld -Wl,--gc-sections -Wl,-Map=$(BUILD)/$(TARGET).map \
           --specs=nano.specs --specs=nosys.specs -nostartfiles
 OBJS = $(patsubst %.c,$(BUILD)/%.o,$(SRCS))
@@ -41,6 +41,7 @@ $(BUILD)/$(TARGET)_full.bin: $(BUILD)/$(TARGET).bin ../tools/mkimage.py
 test:
 	@mkdir -p $(BUILD)
 	cc -std=c11 -Wall -Wextra -Icore test/test_core.c core/*.c -o $(BUILD)/test_core && $(BUILD)/test_core
+	cc -std=c11 -Wall -Wextra -Icore -DLOOP_MAX_EVENTS=2500 test/test_gen_opts.c core/*.c -o $(BUILD)/test_gen_opts && $(BUILD)/test_gen_opts
 clean:
 	rm -rf $(BUILD)
 .PHONY: all test clean
