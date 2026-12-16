@@ -273,6 +273,14 @@ static void din_init(void)
 /* ------------------------------------------------------------------ TE1 clock in / out */
 static volatile uint32_t te1_end, te1_edges, te1_last_edge;
 static bool te1_prev;
+static volatile uint32_t te1_q[8];                   /* tick time stamps of clock-in edges, for the tempo */
+static volatile uint8_t te1_qh, te1_qt;
+bool te1_pop(uint32_t *ts)
+{
+    if (te1_qt == te1_qh) return false;
+    *ts = te1_q[te1_qt]; te1_qt = (uint8_t)((te1_qt + 1) & 7);
+    return true;
+}
 void te1_pulse(uint16_t ms) { te1_end = g_ticks + ms * 50u; HI(GPIOA, 13); }
 uint32_t te1_in_edges(void) { return te1_edges; }
 bool te1_in_level(void) { return (GPIOA->idt >> 14) & 1u; }
@@ -280,7 +288,11 @@ static inline void te1_step(void)
 {
     if ((GPIOA->odt >> 13 & 1u) && (int32_t)(g_ticks - te1_end) >= 0) LO(GPIOA, 13);
     bool v = (GPIOA->idt >> 14) & 1u;
-    if (v && !te1_prev && g_ticks - te1_last_edge >= 50) { te1_edges++; te1_last_edge = g_ticks; }
+    if (v && !te1_prev && g_ticks - te1_last_edge >= 50) {    /* rising edge, at least 1 ms after the last one */
+        te1_edges++; te1_last_edge = g_ticks;
+        uint8_t nh = (uint8_t)((te1_qh + 1) & 7);
+        if (nh != te1_qt) { te1_q[te1_qh] = g_ticks; te1_qh = nh; }
+    }
     te1_prev = v;
 }
 static void te1_init(void)

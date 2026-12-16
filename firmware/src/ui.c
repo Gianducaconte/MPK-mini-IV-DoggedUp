@@ -31,7 +31,7 @@ static void top_bar(void)
     if (ch < 16) snprintf(b, sizeof b, "T%d CH%d", U.track + 1, ch + 1); else snprintf(b, sizeof b, "T%d OFF", U.track + 1);
     gfx_text(3, 3, b, 1, WHITE);
     bool beat = (tempo_tick_count() % 24) < 4;
-    snprintf(b, sizeof b, "%d%s", tempo_bpm_display(), tempo_external() ? "e" : "");
+    snprintf(b, sizeof b, "%d%s", tempo_bpm_display(), tempo_clockin() ? "c" : tempo_external() ? "e" : "");
     int w = gfx_text_width(b, 1);
     gfx_text(LCD_W - w - 3, 3, b, 1, beat ? ORANGE : WHITE);
     const char *st = U.rec_armed ? "ARM" : LOOP.recording ? "REC" : LOOP.playing ? "PLAY" : NULL;

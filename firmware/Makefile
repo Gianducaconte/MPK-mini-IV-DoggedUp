@@ -7,7 +7,7 @@ OBJCOPY = $(CROSS)objcopy
 SIZE    = $(CROSS)size
 TUSB    = lib/tinyusb/src
 AT32    = lib/at32f402_405
-VERSION ?= 00.11
+VERSION ?= 00.12
 
 # The define names the part for Artery's header. AT32F405RCT7_7 (LQFP64 7x7, 256 KiB) is the superset of the F402
 # registers; nothing here uses the F405-only high-speed USB, so the same build runs on either chip.

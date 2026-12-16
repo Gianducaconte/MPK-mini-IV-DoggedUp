@@ -21,7 +21,8 @@ typedef struct {
     /* tempo and clock */
     uint16_t bpm;
     uint8_t  clock_src, clock_out, din_out;
-    uint8_t  clk_in, clk_in_ppqn;                    /* TE1 clock in (milestone 4): off/on; 0=4,1=1,2=2,3=24 PPQN */
+    uint8_t  clk_in, clk_in_ppqn;                    /* clock-in jack (TE1 pin 4): off/on; 0=4,1=1,2=2,3=24 PPQN */
+    uint8_t  clk_jack_out, clk_out_ppqn;             /* clock-out jack (TE1 pin 2): off/on; rate as above */
     /* MIDI effects (fx.h) */
     uint8_t  fx_drift, fx_echo, fx_octaver, fx_strum, fx_ratchet, fx_gate, fx_harmony;
     int8_t   fx_shift;

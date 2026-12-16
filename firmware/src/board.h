@@ -40,6 +40,7 @@ bool din_write(const uint8_t *b, int n);  /* whole message or nothing */
 /* ---- TE1 (mod on our unit): pin 2 = PA13 = clock OUT, pin 4 = PA14 = clock IN (bench 2026-12-16) ---- */
 void te1_pulse(uint16_t ms);              /* clock-out pulse, 3.3 V */
 uint32_t te1_in_edges(void);              /* rising edges seen on clock in (>= 1 ms apart) */
+bool te1_pop(uint32_t *ts);               /* next clock-in edge: its time stamp in 20 us ticks */
 bool te1_in_level(void);
 
 /* ---- LCD: ST7735S-class 160 x 80, RGB565 big-endian, SPI2, blocking writes ---- */

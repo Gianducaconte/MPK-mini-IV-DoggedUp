@@ -32,6 +32,8 @@ static const char *const ONOFF[] = { "Off", "On" };
 static const char *const VEL_NAMES[] = { "Soft", "Linear", "Hard", "Fixed" };
 static const char *const KEYMAP_NAMES[] = { "In scale", "White keys", "Chromatic" };
 static const char *const CLK_NAMES[] = { "Auto", "Internal" };
+static const char *const PPQN_NAMES[] = { "4 PPQN", "1 PPQN", "2 PPQN", "24 PPQN" };
+static const uint8_t PPQN_DIV[4] = { 6, 24, 12, 1 };   /* 24 PPQN ticks per pulse for 4, 1, 2, 24 PPQN */
 
 static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
@@ -675,6 +677,10 @@ static const menu_t MENU[] = {
     { "Repeat rate",  &S.repeat_rate,  0, ARP_RATE_COUNT - 1, ARP_RATE_NAMES },
     { "Clock",        &S.clock_src,    0, CLK_SRC_COUNT - 1, CLK_NAMES },
     { "MIDI clock out", &S.clock_out,  0, 1, ONOFF },
+    { "Clock in jack",  &S.clk_in,     0, 1, ONOFF },
+    { "Clock in rate",  &S.clk_in_ppqn, 0, 3, PPQN_NAMES },
+    { "Clock out jack", &S.clk_jack_out, 0, 1, ONOFF },
+    { "Clock out rate", &S.clk_out_ppqn, 0, 3, PPQN_NAMES },
     { "DIN out",      &S.din_out,      0, 1, ONOFF },
 };
 int menu_count(void) { return (int)(sizeof MENU / sizeof MENU[0]) + 1; }   /* + the pad octave */
@@ -875,6 +881,8 @@ void app_init(void)
 void app_poll(void)
 {
     static uint8_t repeat_tick;
+    uint32_t cts;
+    while (te1_pop(&cts)) if (S.clk_in) tempo_clockin_pulse(cts);   /* the clock-in jack leads the tempo */
     int ticks = tempo_poll();
     for (int i = 0; i < ticks; i++) {
         uint32_t tc = tempo_tick_count();
@@ -897,7 +905,8 @@ void app_poll(void)
                 fx_group_end(g_ms);
             }
         }
-        if (S.clock_out && !tempo_external()) midi1(0xF8);
+        if (S.clock_out && (!tempo_external() || tempo_clockin())) midi1(0xF8);
+        if (S.clk_jack_out && tc % PPQN_DIV[S.clk_out_ppqn & 3] == 0) te1_pulse(5);
     }
     loop_update();
     arp_poll(&ARP, g_ms);
