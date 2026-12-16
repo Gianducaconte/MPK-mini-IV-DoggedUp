@@ -49,7 +49,8 @@ extern uint16_t lcd_fb[LCD_H][LCD_W];   /* pixels already byte-swapped for the p
 #define RGB(r, g, b) ((uint16_t)(((((r) & 0xF8) << 8) | (((g) & 0xFC) << 3) | ((b) >> 3)) >> 8 | \
                                  ((((r) & 0xF8) << 8) | (((g) & 0xFC) << 3) | ((b) >> 3)) << 8))
 void lcd_init(void);
-void lcd_flush(void);                   /* sends the whole frame (about 20 ms) */
+void lcd_flush(void);                   /* starts sending the frame by DMA (about 15 ms); ignored while busy */
+bool lcd_busy(void);                    /* true while a frame is going out: don't draw into lcd_fb then */
 
 /* ---- settings page 0x0803F800 (read only): wheel calibration written at the factory ---- */
 #define SETTINGS_PAGE ((const volatile uint8_t *)0x0803F800)

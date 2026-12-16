@@ -3,6 +3,7 @@
 #include "tusb.h"
 #include "board.h"
 #include "usb.h"
+#include "app.h"
 
 void OTGFS1_IRQHandler(void) { tud_int_handler(0); }
 uint32_t tusb_time_millis_api(void) { return g_ms; }
@@ -44,6 +45,7 @@ void usb_poll(void)
     tud_task();
     while (tud_midi_available() && tud_midi_packet_read(p)) {
         uint8_t cin = p[0] & 0x0F;
+        if (cin < 0x4 || cin > 0x7) { if (!(cin == 0x5 && p[1] == 0xF7)) app_midi_in(p); continue; }
         int len = cin == 0x4 || cin == 0x7 ? 3 : cin == 0x6 ? 2 : cin == 0x5 ? 1 : 0;
         for (int i = 1; i <= len; i++) {
             uint8_t b = p[i];

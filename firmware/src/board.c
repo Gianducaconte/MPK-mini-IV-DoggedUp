@@ -410,15 +410,42 @@ void lcd_init(void)
     delay_ms(120);
     for (const uint8_t *p = LCD_INIT; *p != 0xFF; p += 2 + p[1]) lcd_cmd(p[0], p + 2, p[1]);
     lcd_cmd(0x29, 0, 0);                                         /* display on */
+    SPI2->ctrl2_bit.dmaten = 1;
+    DMA1_CHANNEL1->ctrl = 0;
+    DMA1_CHANNEL1->ctrl_bit.dtd = 1;                             /* memory -> SPI2 */
+    DMA1_CHANNEL1->ctrl_bit.mincm = 1;
+    DMA1_CHANNEL1->paddr = (uint32_t)&SPI2->dt;
+    DMA1_CHANNEL1->maddr = (uint32_t)lcd_fb;
+    DMA1MUX_CHANNEL1->muxctrl_bit.reqsel = 0x0D;                 /* SPI2 TX */
     lcd_flush();                                                 /* a defined first frame before the light */
+    while (lcd_busy()) { }
     HI(GPIOB, 10);                                               /* backlight */
 }
 
+/* The frame goes out by DMA (DMA1 channel 1, SPI2 TX), about 15 ms at 13.5 MHz, while the main loop keeps running.
+ * lcd_busy() also finishes the transfer (CS high) once the last byte has left. Don't draw while it is busy. */
+static bool lcd_sending;
+bool lcd_busy(void)
+{
+    if (!lcd_sending) return false;
+    if (!(DMA1->sts & DMA1_FDT1_FLAG) || !SPI2->sts_bit.tdbe || SPI2->sts_bit.bf) return true;
+    HI(GPIOB, 12);
+    lcd_sending = false;
+    return false;
+}
 void lcd_flush(void)
 {
     static const uint8_t CASET[4] = { 0x00, 0x00, 0x00, 0x9F };  /* x 0..159 */
     static const uint8_t RASET[4] = { 0x00, 0x18, 0x00, 0x67 };  /* y 24..103: the 80-row panel's offset */
+    if (lcd_busy()) return;
     lcd_cmd(0x2A, CASET, 4);
     lcd_cmd(0x2B, RASET, 4);
-    lcd_cmd(0x2C, (const uint8_t *)lcd_fb, (int)sizeof lcd_fb);
+    lcd_cmd(0x2C, 0, 0);
+    LO(GPIOB, 12);                                               /* CS low, D/C high: pixel data */
+    HI(GPIOB, 14);
+    DMA1_CHANNEL1->ctrl_bit.chen = 0;
+    DMA1->clr = DMA1_FDT1_FLAG | DMA1_GL1_FLAG;
+    DMA1_CHANNEL1->dtcnt = sizeof lcd_fb;
+    DMA1_CHANNEL1->ctrl_bit.chen = 1;
+    lcd_sending = true;
 }

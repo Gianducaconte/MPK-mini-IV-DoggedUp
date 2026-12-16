@@ -1,0 +1,30 @@
+/* MPK mini IV DoggedUp: settings. Kept in RAM until the storage milestone (projects 1-99) gives them a home in flash. */
+#pragma once
+#include <stdint.h>
+#include <stdbool.h>
+
+typedef enum { VEL_SOFT = 0, VEL_LINEAR, VEL_HARD, VEL_FIXED, VEL_CURVE_COUNT } vel_curve_t;
+typedef enum { CLK_AUTO = 0, CLK_INTERNAL, CLK_SRC_COUNT } clock_src_t;
+enum { TRACKS = 16, CH_OFF = 16 };                   /* a track's channel: 0..15, or CH_OFF */
+
+typedef struct {
+    /* sound */
+    uint8_t  root, sound, voicing, scale_chords;     /* sound: scales first, then styles (app.c) */
+    uint8_t  keymap;                                 /* KEYMAP_CHROMATIC (default), KEYMAP_SPREAD, KEYMAP_WHITE */
+    int8_t   octave, pad_octave;
+    /* tracks: the MIDI channel each of the project's 16 tracks plays on */
+    uint8_t  track_ch[TRACKS];
+    /* arp and repeat */
+    uint8_t  arp_on, arp_mode, arp_rate, arp_gate, arp_swing, arp_octaves, arp_latch, arp_ratchet, arp_accent;
+    uint8_t  note_repeat, repeat_rate, full_level, vel_curve;
+    /* tempo and clock */
+    uint16_t bpm;
+    uint8_t  clock_src, clock_out, din_out;
+    uint8_t  clk_in, clk_in_ppqn;                    /* TE1 clock in (milestone 4): off/on; 0=4,1=1,2=2,3=24 PPQN */
+    /* MIDI effects (fx.h) */
+    uint8_t  fx_drift, fx_echo, fx_octaver, fx_strum, fx_ratchet, fx_gate, fx_harmony;
+    int8_t   fx_shift;
+} settings_t;
+
+extern settings_t S;
+void settings_defaults(void);

@@ -1,0 +1,45 @@
+/* MPK mini IV DoggedUp: application state shared between the logic (app.c) and the screen (ui.c). */
+#pragma once
+#include <stdint.h>
+#include <stdbool.h>
+#include "theory.h"
+#include "arp.h"
+#include "inputs.h"
+
+typedef struct {
+    char     pop_title[20], pop_value[24], pop_tag[8];
+    uint32_t pop_until;
+    bool     menu_open;
+    uint8_t  menu_sel;
+    bool     arp_page;          /* SHIFT + ARP: the knobs follow the printed arp labels */
+    char     chord_name[16];    /* last pad chord */
+    uint32_t chord_until;
+    uint8_t  last_note;
+    uint32_t note_until;
+    uint8_t  track;             /* current track 0..15 */
+    bool     shift, bank_b;
+    bool     arp_sync;          /* arp restarts on every bar */
+    uint8_t  chord_fn;          /* function of the last pad chord, for its colour */
+} ui_state_t;
+
+extern ui_state_t U;
+extern theory_cfg_t T;
+extern arp_t ARP;
+#define NO_PACK 0xFF
+extern uint8_t g_scale, g_pack;
+int  sound_count(void);
+bool sound_is_style(int s);
+const char *sound_name(int s);
+uint8_t pad_colour_fn(int pad);   /* 0 tonic, 1 subdominant, 2 dominant (chord root relative to the key) */
+
+void app_init(void);
+void app_event(const input_ev_t *e);
+void app_midi_in(const uint8_t pkt[4]);
+void app_poll(void);
+bool app_pad_held(void);
+
+int  menu_count(void);
+void menu_item(int i, const char **name, char *value, int vlen);
+int  arp_page_item(int k, const char **name, char *value, int vlen);   /* knob k on the arp page */
+
+void ui_draw(void);

@@ -1,16 +1,53 @@
-/* MPK mini IV DoggedUp: MIDI output to USB and DIN. */
+/* MPK mini IV DoggedUp: MIDI output (from OPENMPK3's app.c). Every channel message goes through a queue and is handed
+ * to TinyUSB as a whole packet when there is room, so a burst never drops a note-off (a dropped note-off = a note stuck
+ * on the synth). When the queue is nearly full, note-ons and CCs are dropped first; note-offs always get in.
+ * The DIN socket gets the same messages through the tick-driven UART queue (board.c). */
 #include "midi.h"
 #include "board.h"
 #include "tusb.h"
 
-void midi_out(uint8_t status, uint8_t d1, uint8_t d2)
+bool g_din_out = true;
+
+#define OUTQ 128
+static uint8_t outq[OUTQ][4];
+static uint16_t outq_head, outq_tail;
+static uint16_t outq_count(void) { return (uint16_t)((outq_head + OUTQ - outq_tail) % OUTQ); }
+
+void midi_flush(void)
 {
-    uint8_t hi = status & 0xF0;
-    int n = (hi == 0xC0 || hi == 0xD0) ? 2 : 3;
-    uint8_t m[3] = { status, d1 & 0x7F, d2 & 0x7F };
-    if (tud_mounted()) {
-        uint8_t pkt[4] = { (uint8_t)(hi >> 4), m[0], m[1], n == 3 ? m[2] : 0 };   /* cable 0, CIN = status nibble */
-        tud_midi_packet_write(pkt);
+    while (outq_tail != outq_head && tud_midi_mounted()) {
+        if (!tud_midi_packet_write(outq[outq_tail])) break;
+        outq_tail = (uint16_t)((outq_tail + 1) % OUTQ);
     }
-    din_write(m, n);
+    if (!tud_midi_mounted()) outq_tail = outq_head;  /* nobody listening on USB: don't let it fill up */
+}
+
+void midi3(uint8_t s, uint8_t a, uint8_t b)
+{
+    uint8_t hi = s & 0xF0;
+    int n = (hi == 0xC0 || hi == 0xD0) ? 2 : 3;
+    uint8_t m[3] = { s, (uint8_t)(a & 0x7F), (uint8_t)(b & 0x7F) };
+    if (g_din_out) din_write(m, n);
+    bool is_off = hi == 0x80 || (hi == 0x90 && b == 0);
+    if (outq_count() >= OUTQ - 1) { midi_flush(); if (outq_count() >= OUTQ - 1) return; }
+    if (!is_off && outq_count() >= OUTQ - 16) return;               /* keep the last 16 slots for note-offs */
+    uint8_t *p = outq[outq_head];
+    p[0] = (uint8_t)(hi >> 4); p[1] = s; p[2] = m[1]; p[3] = n == 3 ? m[2] : 0;   /* cable 0, CIN = status nibble */
+    outq_head = (uint16_t)((outq_head + 1) % OUTQ);
+    midi_flush();
+}
+
+void midi1(uint8_t rt)
+{
+    if (g_din_out) din_write(&rt, 1);
+    if (outq_count() >= OUTQ - 16) return;
+    uint8_t *p = outq[outq_head]; p[0] = 0x0F; p[1] = rt; p[2] = p[3] = 0;
+    outq_head = (uint16_t)((outq_head + 1) % OUTQ);
+    midi_flush();
+}
+
+void midi_panic(uint16_t ch_mask)
+{
+    for (int ch = 0; ch < 16; ch++)
+        if (ch_mask >> ch & 1) { midi3((uint8_t)(0xB0 | ch), 64, 0); midi3((uint8_t)(0xB0 | ch), 123, 0); }
 }
