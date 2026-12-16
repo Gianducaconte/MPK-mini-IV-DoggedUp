@@ -1,0 +1,46 @@
+# MPK mini IV DoggedUp firmware build (AT32F402/405, Cortex-M4F, 216 MHz)
+TARGET  = doggedup
+BUILD   = build
+CROSS   = arm-none-eabi-
+CC      = $(CROSS)gcc
+OBJCOPY = $(CROSS)objcopy
+SIZE    = $(CROSS)size
+TUSB    = lib/tinyusb/src
+AT32    = lib/at32f402_405
+VERSION ?= 00.04
+
+# The define names the part for Artery's header. AT32F405RCT7_7 (LQFP64 7x7, 256 KiB) is the superset of the F402
+# registers; nothing here uses the F405-only high-speed USB, so the same build runs on either chip.
+MCU  = -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard
+SRCS = $(wildcard src/*.c) $(wildcard core/*.c) \
+       $(TUSB)/tusb.c $(TUSB)/common/tusb_fifo.c $(TUSB)/device/usbd.c \
+       $(TUSB)/class/midi/midi_device.c $(TUSB)/portable/synopsys/dwc2/dcd_dwc2.c $(TUSB)/portable/synopsys/dwc2/dwc2_common.c
+INC  = -Isrc -Icore -I$(TUSB) -I$(AT32)/cmsis -I$(AT32)/drivers/inc
+CFLAGS = $(MCU) -Os -g -std=gnu11 -Wall -Wextra -Wno-unused-parameter -ffunction-sections -fdata-sections \
+         -DAT32F405RCT7_7 -DUSE_STDPERIPH_DRIVER -DCFG_TUSB_MCU=OPT_MCU_AT32F402_405 -MMD -MP $(INC)
+LDFLAGS = $(MCU) -T ld/app.ld -Wl,--gc-sections -Wl,-Map=$(BUILD)/$(TARGET).map \
+          --specs=nano.specs --specs=nosys.specs -nostartfiles
+OBJS = $(patsubst %.c,$(BUILD)/%.o,$(SRCS))
+
+all: $(BUILD)/$(TARGET)_full.bin
+$(BUILD)/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+$(BUILD)/$(TARGET).elf: $(OBJS) ld/app.ld
+	$(CC) $(LDFLAGS) $(OBJS) -o $@
+	$(SIZE) $@
+$(BUILD)/$(TARGET).bin: $(BUILD)/$(TARGET).elf
+	$(OBJCOPY) -O binary $< $@
+# full 256 KiB image for Akai's updater: needs stock/ (python3 tools/get_stock_firmware.py)
+$(BUILD)/$(TARGET)_full.bin: $(BUILD)/$(TARGET).bin ../tools/mkimage.py
+	cd .. && python3 tools/mkimage.py firmware/$< firmware/$@ --version $(VERSION)
+
+-include $(OBJS:.o=.d)
+
+# host unit tests of the hardware-free music core (same tests as the mk3 firmware)
+test:
+	@mkdir -p $(BUILD)
+	cc -std=c11 -Wall -Wextra -Icore test/test_core.c core/*.c -o $(BUILD)/test_core && $(BUILD)/test_core
+clean:
+	rm -rf $(BUILD)
+.PHONY: all test clean
