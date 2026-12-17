@@ -1,4 +1,5 @@
-/* MPK mini IV DoggedUp: main loop. Build 0.12: play layer + looper + clock jacks (app.c), the colour screen (ui.c). */
+/* MPK mini IV DoggedUp: main loop. Build 0.13: play layer + looper + clock jacks + projects in flash (app.c), the
+ * colour screen (ui.c). */
 #include "at32f402_405.h"
 #include "board.h"
 #include "gfx.h"
@@ -15,7 +16,7 @@ int main(void)
     gfx_clear(RGB(0, 0, 0));
     gfx_text_center(10, "DoggedUp", 3, RGB(255, 150, 0));
     gfx_text_center(40, "MPK mini IV", 2, RGB(255, 255, 255));
-    gfx_text_center(64, xtal ? "build 0.12" : "NO CRYSTAL: 8 MHz", 1, xtal ? RGB(140, 140, 140) : RGB(255, 60, 60));
+    gfx_text_center(64, xtal ? "build 0.13" : "NO CRYSTAL: 8 MHz", 1, xtal ? RGB(140, 140, 140) : RGB(255, 60, 60));
     lcd_init();
     inputs_init();
     app_init();

@@ -1,4 +1,5 @@
-/* MPK mini IV DoggedUp: settings. Kept in RAM until the storage milestone (projects 1-99) gives them a home in flash. */
+/* MPK mini IV DoggedUp: settings. Three kinds, saved in flash by project.c: device-wide ones (the menu: keys, velocity,
+ * clock and MIDI routing, octaves), the pattern's sound and bars, and everything else, which belongs to the project. */
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
@@ -37,3 +38,5 @@ typedef struct {
 
 extern settings_t S;
 void settings_defaults(void);
+void settings_copy_globals(settings_t *dst, const settings_t *src);   /* the device-wide fields */
+void settings_copy_pattern(settings_t *dst, const settings_t *src);   /* root, sound, voicing, chord type, bars */

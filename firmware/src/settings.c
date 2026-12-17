@@ -22,3 +22,16 @@ void settings_defaults(void)
     S.loop_len = 2;                                  /* 2 bars, as the mk3 */
     for (int t = 0; t < TRACKS; t++) { S.gen[t] = GEN_DEFAULTS; S.gen_mut[t] = 15; S.gen_evolve[t] = 1; }
 }
+
+void settings_copy_globals(settings_t *d, const settings_t *s)
+{
+    d->keymap = s->keymap; d->octave = s->octave; d->pad_octave = s->pad_octave; d->full_level = s->full_level;
+    d->vel_curve = s->vel_curve; d->clock_src = s->clock_src; d->clock_out = s->clock_out; d->din_out = s->din_out;
+    d->clk_in = s->clk_in; d->clk_in_ppqn = s->clk_in_ppqn; d->clk_jack_out = s->clk_jack_out; d->clk_out_ppqn = s->clk_out_ppqn;
+    d->metronome = s->metronome;
+}
+
+void settings_copy_pattern(settings_t *d, const settings_t *s)
+{
+    d->root = s->root; d->sound = s->sound; d->voicing = s->voicing; d->scale_chords = s->scale_chords; d->loop_len = s->loop_len;
+}

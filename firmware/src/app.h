@@ -26,7 +26,14 @@ typedef struct {
     bool     gen_hold, gen_used;   /* (+) is held / something was set while holding it (then no generate) */
     uint32_t gen_since;
     uint16_t evolve;            /* tracks that evolve, one bit each */
+    uint8_t  project;           /* 1..99 */
+    uint8_t  pattern;           /* 0..15 */
+    int8_t   pattern_q;         /* queued pattern: switches at the loop end; -1 = none */
+    uint8_t  page;              /* PAGE_SAVE / PAGE_LOAD (page_sel = project number) or PAGE_SETUP (page_sel = track) */
+    uint8_t  page_sel;
+    bool     copy_armed;        /* SHIFT + PATTERN key: the next SHIFT + pad is where the pattern goes */
 } ui_state_t;
+enum { PAGE_NONE = 0, PAGE_SAVE, PAGE_LOAD, PAGE_SETUP };
 
 extern ui_state_t U;
 extern theory_cfg_t T;
@@ -53,5 +60,9 @@ bool app_track_has_notes(int t);
 int  menu_count(void);
 void menu_item(int i, const char **name, char *value, int vlen);
 int  arp_page_item(int k, const char **name, char *value, int vlen);   /* knob k on the arp page */
+uint32_t app_project_bytes(int p);   /* stored bytes of project p (counted when SAVE / LOAD opened) */
+uint32_t app_mem_used(void);
+uint32_t app_mem_capacity(void);
+bool app_saving(void);               /* a pattern is being written */
 
 void ui_draw(void);

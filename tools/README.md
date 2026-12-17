@@ -32,7 +32,7 @@ python3 tools/mkimage.py                                   # firmware/build/dogg
 python3 tools/mkimage.py APP.bin OUT.bin --version 00.02   # BCD major.minor, shown by the bootloader
 ```
 Full 256 KiB image: Akai's bootloader and staged copy (0x00000-0x0BFFF) byte for byte, the app at 0x0C000 (max
-128 KiB), 0xFF up to the last page except the app-valid bytes 00 00 at 0x38FFE, Akai's last page with our version and
+112 KiB), 0xFF up to the last page except the app-valid bytes 00 00 at 0x38FFE, Akai's last page with our version and
 checksum. Refuses a bad vector table, an oversized app, a non-BCD version or an unverified stock file.
 
 ## mpk_flash.py

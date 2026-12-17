@@ -7,7 +7,30 @@
 volatile uint32_t g_ms;
 unsigned int SystemCoreClock = 8000000;     /* Artery's header names it system_core_clock */
 
-void SysTick_Handler(void) { g_ms++; }
+/* Time from the CPU's cycle counter: an interrupt that comes late (the CPU stalls while the flash is written or erased)
+ * still counts every millisecond and every tick that passed, so the tempo doesn't slow down during a save. */
+bool g_cyc_ok;                              /* the cycle counter runs (else: one count per interrupt) */
+static uint32_t ms_cyc, ms_period;
+void SysTick_Handler(void)
+{
+    if (!ms_period) { g_ms++; return; }
+    uint32_t n = (DWT->CYCCNT - ms_cyc) / ms_period;
+    ms_cyc += n * ms_period;
+    g_ms += n;
+}
+static bool systick_start(uint32_t period)
+{
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->CYCCNT = 0;
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+    uint32_t a = DWT->CYCCNT;
+    for (volatile int i = 0; i < 4; i++) { }
+    g_cyc_ok = DWT->CYCCNT != a;
+    SysTick_Config(period);
+    ms_cyc = DWT->CYCCNT - period / 2;              /* half a period early: entry latency never loses a count */
+    ms_period = g_cyc_ok ? period : 0;
+    return true;
+}
 
 void delay_ms(uint32_t ms) { for (uint32_t t = g_ms; g_ms - t < ms; ) { } }
 
@@ -30,7 +53,7 @@ bool clock_init(void)
      *    reachable through the bootloader (SHIFT + UNDO). */
     CRM->ctrl_bit.hexten = 1;
     uint32_t t = 0;
-    while (!CRM->ctrl_bit.hextstbl) { if (++t > 2000000u) { SystemCoreClock = 8000000; SysTick_Config(8000); return false; } }
+    while (!CRM->ctrl_bit.hextstbl) { if (++t > 2000000u) { SystemCoreClock = 8000000; systick_start(8000); return false; } }
 
     /* 4. PLL from the crystal, then switch with Artery's auto-step so the current doesn't jump at once. */
     CRM->pllcfg_bit.pllrcs = 1;                     /* HEXT */
@@ -52,6 +75,6 @@ bool clock_init(void)
     CRM->misc2_bit.auto_step_en = 0;
 
     SystemCoreClock = 216000000;
-    SysTick_Config(216000);                         /* 1 kHz */
+    systick_start(216000);                          /* 1 kHz */
     return true;
 }

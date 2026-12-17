@@ -304,10 +304,15 @@ static void te1_init(void)
 }
 
 /* ------------------------------------------------------------------ the 50 kHz tick */
+static uint32_t tick_cyc, tick_period;            /* cycle count where the current tick began; cycles per tick */
 void TMR3_GLOBAL_IRQHandler(void)
 {
     TMR3->ists = 0;
-    g_ticks++;
+    if (tick_period) {                               /* count the ticks that passed (several after a flash stall) */
+        uint32_t n = (DWT->CYCCNT - tick_cyc) / tick_period;
+        tick_cyc += n * tick_period;
+        g_ticks += n;
+    } else g_ticks++;
     matrix_step();
     enc_step();
     te1_step();
@@ -340,6 +345,8 @@ void board_init(void)
     TMR3->iden_bit.ovfien = 1;
     NVIC_SetPriority(TMR3_GLOBAL_IRQn, 1);
     NVIC_EnableIRQ(TMR3_GLOBAL_IRQn);
+    tick_period = g_cyc_ok ? TMR3->pr + 1u : 0;      /* TMR3 runs at the CPU clock (2 x APB1, or APB1 = CPU at 8 MHz) */
+    tick_cyc = DWT->CYCCNT - tick_period / 2;        /* half a tick early: entry latency never loses a count */
     TMR3->ctrl1_bit.tmren = 1;
 }
 

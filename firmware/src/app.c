@@ -1,8 +1,10 @@
-/* MPK mini IV DoggedUp: the application (build 0.11). Ported from OPENMPK3's app.c with the IV mapping
- * (.codex/MAPPING.md draft 9): keys (chromatic by default, or the scale), 16 chord pads (BANK B = colour versions of
+/* MPK mini IV DoggedUp: the application (build 0.13). Ported from OPENMPK3's app.c with the IV mapping
+ * (.codex/MAPPING.md draft 10): keys (chromatic by default, or the scale), 16 chord pads (BANK B = colour versions of
  * chords 1-8), 16 tracks each on its own MIDI channel, arp, note repeat, tempo, MIDI effects, and the looper: every track
  * records its own part; (+) generates a new part on the current track with that track's generator settings, SHIFT + (+)
- * mutates it, holding (+) shows the settings (pad 1 = evolve). Patterns and projects come with storage. */
+ * mutates it, holding (+) shows the settings (pad 1 = evolve). Projects 1-99 with 16 patterns each live in flash
+ * (project.c): SHIFT + pad switches pattern at the loop end, SHIFT + OCT+ saves, SHIFT + PLUGIN loads, SHIFT + OCT-
+ * sets the tracks' channels; everything is also saved by itself when the loop stops. */
 #include "app.h"
 #include "board.h"
 #include "settings.h"
@@ -12,6 +14,8 @@
 #include "midi.h"
 #include "looper.h"
 #include "gen.h"
+#include "project.h"
+#include "flash.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -68,6 +72,9 @@ static uint8_t cur_ch(void) { return S.track_ch[U.track]; }   /* CH_OFF = this t
 
 static void loop_start(void);
 static void popup_track(const char *title, const char *value);
+static bool pattern_persist(void);
+static void pattern_apply(int pat);
+static void pattern_select(int pat);
 static void do_copy_paste(void);
 static void do_mutate(bool all);
 static uint8_t evolve_laps[16];                     /* loops counted since each track last evolved */
@@ -274,7 +281,13 @@ static void key_shift(int key)                       /* SHIFT + key: the labels 
         int i = 0; while (i < 6 && SWING[i] != S.arp_swing) i++;
         S.arp_swing = SWING[(i + 1) % 6]; snprintf(v, sizeof v, "%d%%", S.arp_swing); popup("ARP SWING", v);
     }
-    else if (key == 20) popup("COPY PATTERN", "with storage");
+    else if (key == 20) {                            /* COPY PATTERN: then SHIFT + pad = where to */
+        U.copy_armed = !U.copy_armed;
+        char t[24]; snprintf(t, sizeof t, "P%d: SHIFT + pad", U.pattern + 1);
+        popup("COPY PATTERN", U.copy_armed ? t : "cancelled");
+        if (U.copy_armed) U.pop_until = g_ms + 4000;
+        return;
+    }
     else if (key == 21) { do_copy_paste(); return; }
     else if (key == 22) { do_mutate(true); return; }
     else if (key == 23) popup("PRINT FX", "coming later");
@@ -302,7 +315,7 @@ static void pad_on(int pad, uint8_t vel)
         } else if ((pad & 7) == 1) { S.fx_accent ^= 1; popup("ACCENT", ONOFF[S.fx_accent]); }
         return;
     }
-    if (U.shift) { char v[24]; snprintf(v, sizeof v, "P%d: with storage", pad + 1); popup("PATTERN", v); return; }
+    if (U.shift) { pattern_select(pad); return; }   /* SHIFT + pad: pattern 1-8, BANK B 9-16 */
     uint8_t notes[8]; char name[16];
     int n = pad_notes(pad, notes, name);
     if (S.full_level) vel = 127;
@@ -406,6 +419,19 @@ static void evolve_lap(void)                         /* at every loop wrap: evol
 static void loop_update_inner(void)
 {
     uint16_t raw = loop_raw_now();
+    if (U.pattern_q >= 0 && raw < last_raw) {        /* wrapped: switch to the queued pattern on the boundary */
+        looper_advance(&LOOP, (uint16_t)(LOOP.length - 1));   /* the old loop plays to its end */
+        int q = U.pattern_q;
+        if (pattern_persist()) {                     /* the old one goes to flash (written while this one plays) */
+            pattern_apply(q);
+            stutter = 0;
+            loop_acc = (int32_t)raw - loop_frac();   /* the new pattern starts on this boundary */
+            LOOP.pos = (uint16_t)(LOOP.length - 1);
+            raw = loop_raw_now();
+            char v[24]; snprintf(v, sizeof v, "P%d%s", q + 1, looper_empty(&LOOP) ? " (empty)" : ""); popup("PATTERN", v);
+        } else U.pattern_q = -1;                     /* memory full: stay (popup from pattern_persist) */
+        last_raw = raw;
+    }
     if (raw < last_raw) evolve_lap();
     last_raw = raw;
     uint16_t now = loop_now();
@@ -424,8 +450,9 @@ static void loop_stop(void)
 {
     uint16_t chans = loop_channels();
     cue_acc = loop_acc; cue_hold = loop_hold;        /* where SHIFT + PLAY (continue) picks up */
-    looper_play(&LOOP, false); stutter = 0;
+    looper_play(&LOOP, false); stutter = 0; U.pattern_q = -1;
     fx_panic(); midi_panic(chans);
+    pattern_persist();
 }
 
 /* ------------------------------------------------------------------ undo / redo
@@ -435,6 +462,8 @@ static void loop_stop(void)
 enum { UNDO_NONE = 0, UNDO_PASS, UNDO_CLEAR, UNDO_SNAP };
 static uint8_t undo_kind;
 static bool undone;                                  /* the last action is currently taken back */
+static uint8_t cleared;                              /* what the last clear took: a track, or CLEARED_ALL */
+#define CLEARED_ALL 0xFF
 static void snap_take(void)
 {
     looper_commit(&LOOP);
@@ -465,7 +494,7 @@ static void do_redo(void)
 {
     if (!undone) { popup("REDO", "nothing to redo"); return; }
     if (undo_kind == UNDO_SNAP) snap_swap();
-    else if (undo_kind == UNDO_CLEAR) looper_clear_channel(&LOOP, U.track);
+    else if (undo_kind == UNDO_CLEAR) { if (cleared == CLEARED_ALL) looper_clear_all(&LOOP); else looper_clear_channel(&LOOP, cleared); }
     else looper_restore(&LOOP);
     undone = false;
     popup_track("REDO", "done");
@@ -496,8 +525,15 @@ static void do_clear_track(void)
 {
     if (!track_has_notes(U.track)) { popup_track("CLEAR TRACK", "already empty"); return; }
     looper_clear_channel(&LOOP, U.track);
-    undo_kind = UNDO_CLEAR; undone = false;
+    undo_kind = UNDO_CLEAR; undone = false; cleared = U.track;
     popup_track("CLEAR TRACK", "UNDO brings it back");
+}
+static void do_clear_pattern(void)                   /* SHIFT + LOOP: all 16 tracks */
+{
+    if (looper_empty(&LOOP)) { popup("CLEAR PATTERN", "already empty"); return; }
+    looper_clear_all(&LOOP);
+    undo_kind = UNDO_CLEAR; undone = false; cleared = CLEARED_ALL;
+    popup("CLEAR PATTERN", "UNDO brings it back");
 }
 #define CLIP_MAX 800
 static struct { uint16_t pos; uint8_t note, vel; } clip[CLIP_MAX];
@@ -524,6 +560,190 @@ static void do_copy_paste(void)                      /* SHIFT + EDIT key: once =
     clip_from = -1;
     if (!LOOP.playing) loop_start();
     popup("PASTE TRACK", v);
+}
+
+/* ------------------------------------------------------------------ projects and patterns (project.c, in flash)
+ * The current pattern lives in the looper; the others are in flash. A pattern is saved when it changed and: the loop
+ * stops, another pattern takes over, SAVE, LOAD, or nothing was touched for a few seconds while stopped. Saving copies
+ * the loop at once and writes it a few words at a time, so a switch at the loop end doesn't stop the music. Cleanup
+ * (erasing, which stalls the CPU for milliseconds) runs only while stopped and untouched, so a pattern switch while
+ * playing finds room ready. Every firmware update erases all of it. */
+#define ROOM_KEPT (24u * 1024u)                      /* free flash kept ready for pattern switches while playing */
+static uint16_t saved_edits;                         /* LOOP.edits when the pattern was last loaded or saved */
+static uint32_t saved_meta, saved_proj, saved_glob;  /* CRCs of what is stored */
+static uint32_t last_input_ms, retry_after;
+static uint32_t usage[STORE_PROJECTS];               /* stored bytes per project, counted when SAVE / LOAD opens */
+
+static pat_meta_t cur_meta(void) { pat_meta_t m = { S.root, S.sound, S.voicing, S.scale_chords, S.loop_len }; return m; }
+static uint32_t meta_crc(void) { pat_meta_t m = cur_meta(); return store_crc32(&m, sizeof m); }
+static void pattern_clean(void) { saved_edits = LOOP.edits; saved_meta = meta_crc(); }
+static bool pattern_dirty(void) { return LOOP.edits != saved_edits || meta_crc() != saved_meta; }
+static void project_clean(void) { saved_proj = proj_project_crc(U.pattern, U.evolve); }
+static void global_clean(void) { saved_glob = proj_global_crc(U.project); }
+static bool put_project(void)
+{
+    return proj_save_project(U.project, U.pattern, U.evolve) || (proj_make_room(2048) && proj_save_project(U.project, U.pattern, U.evolve));
+}
+static bool put_global(void) { return proj_save_global(U.project) || (proj_make_room(2048) && proj_save_global(U.project)); }
+
+uint32_t app_project_bytes(int p) { return p >= 0 && p < STORE_PROJECTS ? usage[p] : 0; }
+uint32_t app_mem_used(void) { return store_used_bytes(); }
+uint32_t app_mem_capacity(void) { return store_capacity_bytes(); }
+bool app_saving(void) { return proj_busy(); }
+
+/* write `l` as pattern `pat` of this project, cleaning up first if needed; false = memory full (popup) */
+static bool save_loop_as(uint8_t pat)
+{
+    pat_meta_t m = cur_meta();
+    int r = proj_pattern_save(U.project, pat, &LOOP, &m);
+    if (r == 0 && proj_make_room(proj_pattern_need(&LOOP))) r = proj_pattern_save(U.project, pat, &LOOP, &m);
+    if (r <= 0) { popup(r == 0 ? "MEMORY FULL" : "SAVE FAILED", r == 0 ? "pattern not saved" : "flash error"); return false; }
+    return true;
+}
+static bool pattern_persist(void)                    /* save the current pattern if it changed */
+{
+    if (!pattern_dirty()) return true;
+    looper_new_pass(&LOOP);                          /* recording: close held notes so the saved copy has their offs */
+    if (!save_loop_as(U.pattern)) return false;
+    pattern_clean();
+    return true;
+}
+
+static void pattern_apply(int pat)                   /* make `pat` current (stopped, or at the loop boundary) */
+{
+    if (LOOP.recording) looper_record(&LOOP, false);
+    for (int i = 0; i < 16; i++) voice_stop(&pv[i]);
+    undo_close(); undo_kind = UNDO_NONE; undone = false;   /* undo never reaches into another pattern */
+    pat_meta_t m;
+    int r = proj_pattern_load(U.project, (uint8_t)pat, &LOOP, &m);
+    if (r > 0) {                                     /* an empty pattern keeps the current sound and bars */
+        S.root = (uint8_t)(m.root % 12); S.sound = m.sound; S.voicing = m.voicing; S.scale_chords = m.scale_chords;
+        S.loop_len = (uint8_t)(m.loop_len % LOOP_LEN_COUNT);
+    }
+    U.pattern = (uint8_t)(pat & 15); U.pattern_q = -1;
+    memset(evolve_laps, 0, sizeof evolve_laps);
+    sync_all();
+    pattern_clean();
+    if (r < 0) popup("PATTERN DAMAGED", "it starts empty");
+}
+
+static void pattern_copy_to(int pat)                 /* SHIFT + PATTERN key, then SHIFT + pad */
+{
+    U.copy_armed = false;
+    char v[24];
+    if (pat == U.pattern) { popup("COPY PATTERN", "that's this one"); return; }
+    looper_new_pass(&LOOP);
+    if (!save_loop_as((uint8_t)pat)) return;
+    snprintf(v, sizeof v, "P%d -> P%d", U.pattern + 1, pat + 1);
+    popup("COPY PATTERN", v);
+}
+
+static void pattern_select(int pat)                  /* SHIFT + pad */
+{
+    char v[24];
+    pat &= 15;
+    if (U.copy_armed) { pattern_copy_to(pat); return; }
+    if (pat == U.pattern) { U.pattern_q = -1; snprintf(v, sizeof v, "P%d", pat + 1); popup("PATTERN", v); return; }
+    if (LOOP.playing) { U.pattern_q = (int8_t)pat; snprintf(v, sizeof v, "P%d at the loop end", pat + 1); popup("PATTERN", v); return; }
+    if (!pattern_persist()) return;
+    pattern_apply(pat);
+    snprintf(v, sizeof v, "P%d%s", pat + 1, looper_empty(&LOOP) ? " (empty)" : ""); popup("PATTERN", v);
+}
+
+static void do_save(int n)                           /* SAVE page: this project, or a copy under another number */
+{
+    char v[24];
+    int from = U.project;
+    if (!pattern_persist() || !proj_finish()) { popup("SAVE FAILED", "memory full"); return; }
+    if (n != from) {                                 /* save as: all 16 patterns go to n (this may pause the sound) */
+        store_usage(usage);
+        if (!proj_make_room(usage[from] + 2048u) || !proj_copy_patterns((uint8_t)from, (uint8_t)n)) {
+            popup("MEMORY FULL", "not saved"); return;
+        }
+        U.project = (uint8_t)n;
+    }
+    if (!put_project() || !put_global()) { popup("MEMORY FULL", "settings not saved"); return; }
+    project_clean(); global_clean();
+    snprintf(v, sizeof v, "PROJECT %d", U.project);
+    popup(n != from ? "SAVED AS" : "SAVED", v);
+}
+
+static void do_load(int n)                           /* LOAD page */
+{
+    char v[24];
+    if (n == U.project) { popup("LOAD", "already this project"); return; }
+    if (LOOP.playing) loop_stop();
+    U.rec_armed = false;
+    all_notes_off();
+    pattern_persist(); proj_finish();                /* what was being played is kept */
+    if (proj_project_crc(U.pattern, U.evolve) != saved_proj) put_project();
+    U.project = (uint8_t)n;
+    uint8_t pat = 0; uint16_t evo = 0;
+    int r = proj_load_project(U.project, &pat, &evo);
+    U.evolve = evo;
+    pattern_apply(pat);
+    put_global();
+    project_clean(); global_clean();
+    snprintf(v, sizeof v, "PROJECT %d", U.project);
+    popup(v, r ? "loaded" : "new, empty");
+}
+
+static void page_open(uint8_t page)
+{
+    U.page = page; U.menu_open = false; U.arp_page = false; U.copy_armed = false;
+    if (page == PAGE_SETUP) U.page_sel = U.track;
+    else { U.page_sel = U.project; store_usage(usage); }
+}
+static void set_channel_of(int t, int ch)            /* project setup: any track's channel */
+{
+    if (t == U.track) { set_track_channel(ch); return; }
+    looper_release_channel(&LOOP, (uint8_t)t);       /* its loop notes end on the old channel */
+    S.track_ch[t] = (uint8_t)clampi(ch, 0, CH_OFF);
+}
+static void page_value(int d)                        /* - / + on a page */
+{
+    if (U.page == PAGE_SETUP) set_channel_of(U.page_sel, S.track_ch[U.page_sel] + d);
+    else U.page_sel = (uint8_t)clampi(U.page_sel + d, 1, PROJECTS);
+}
+static void page_turn(int d)                         /* encoder on a page */
+{
+    if (U.page == PAGE_SETUP) { U.page_sel = (uint8_t)clampi(U.page_sel + d, 0, TRACKS - 1); U.bank_b = U.page_sel >= 8; }
+    else U.page_sel = (uint8_t)clampi(U.page_sel + d, 1, PROJECTS);
+}
+static void page_push(void)                          /* encoder push: do it and close */
+{
+    uint8_t page = U.page, sel = U.page_sel;
+    U.page = PAGE_NONE;
+    if (page == PAGE_SAVE) do_save(sel);
+    else if (page == PAGE_LOAD) do_load(sel);
+}
+
+static void storage_boot(void)                       /* power on: the last project, its current pattern */
+{
+    proj_init(&FLASH_STORE);
+    uint8_t p = 1;
+    proj_load_global(&p);
+    U.project = p; U.pattern_q = -1;
+    uint8_t pat = 0; uint16_t evo = 0;
+    proj_load_project(p, &pat, &evo);
+    U.evolve = evo;
+    pattern_apply(pat);
+    project_clean(); global_clean();
+}
+
+static void storage_poll(void)
+{
+    int r = proj_poll(LOOP.playing ? 8 : 64);        /* while playing: small steps, the notes stay on time */
+    if (r < 0) { popup("SAVE FAILED", "flash error"); saved_edits = (uint16_t)(LOOP.edits - 1); }
+    static uint32_t t;
+    if (g_ms - t < 100) return;
+    t = g_ms;
+    bool idle = !LOOP.playing && !U.rec_armed && !U.page && !U.menu_open && !proj_busy() && g_ms - last_input_ms > 2500;
+    if (!idle || (int32_t)(retry_after - g_ms) > 0) return;
+    if (pattern_dirty()) { if (!pattern_persist()) retry_after = g_ms + 10000; return; }
+    if (proj_project_crc(U.pattern, U.evolve) != saved_proj) { if (put_project()) project_clean(); else retry_after = g_ms + 10000; return; }
+    if (proj_global_crc(U.project) != saved_glob) { if (put_global()) global_clean(); else retry_after = g_ms + 10000; return; }
+    if (store_free_bytes() < ROOM_KEPT && store_gc_useful()) store_gc_step();   /* one erase at a time */
 }
 
 /* ------------------------------------------------------------------ knobs */
@@ -598,6 +818,13 @@ static void set_loop_len(uint8_t i)
 static void knob(int k, int d)
 {
     char v[24];
+    if (U.page == PAGE_SETUP) {                      /* project setup: K1-K8 = channel of T1-T8 (BANK B: T9-T16) */
+        int t = k + (U.bank_b ? 8 : 0);
+        uint8_t ch = S.track_ch[t];
+        if (step_enum(k, d, &ch, 0, CH_OFF)) set_channel_of(t, ch);
+        U.page_sel = (uint8_t)t;
+        return;
+    }
     if (U.gen_hold) {                                /* holding (+): this track's generator settings */
         gen_opts_t *g = &S.gen[U.track];
         uint8_t b;
@@ -683,18 +910,22 @@ static const menu_t MENU[] = {
     { "Clock out rate", &S.clk_out_ppqn, 0, 3, PPQN_NAMES },
     { "DIN out",      &S.din_out,      0, 1, ONOFF },
 };
-int menu_count(void) { return (int)(sizeof MENU / sizeof MENU[0]) + 1; }   /* + the pad octave */
+int menu_count(void) { return (int)(sizeof MENU / sizeof MENU[0]) + 2; }   /* + the pad octave, project setup */
+#define MENU_PAD_OCT (menu_count() - 2)
+#define MENU_SETUP   (menu_count() - 1)
 void menu_item(int i, const char **name, char *value, int vlen)
 {
-    if (i == menu_count() - 1) { *name = "Pad octave"; snprintf(value, (size_t)vlen, "%+d", S.pad_octave); return; }
+    if (i == MENU_SETUP) { *name = "Project setup"; snprintf(value, (size_t)vlen, "- + opens"); return; }
+    if (i == MENU_PAD_OCT) { *name = "Pad octave"; snprintf(value, (size_t)vlen, "%+d", S.pad_octave); return; }
     const menu_t *m = &MENU[i]; *name = m->name;
     if (m->labels) snprintf(value, (size_t)vlen, "%s", m->labels[*m->p]);
     else snprintf(value, (size_t)vlen, "%d", *m->p);
 }
 static void menu_adjust(int sel, int d)
 {
+    if (sel == MENU_SETUP) { page_open(PAGE_SETUP); return; }
     all_notes_off();
-    if (sel == menu_count() - 1) S.pad_octave = (int8_t)clampi(S.pad_octave + d, -3, 3);
+    if (sel == MENU_PAD_OCT) S.pad_octave = (int8_t)clampi(S.pad_octave + d, -3, 3);
     else { const menu_t *m = &MENU[sel]; *m->p = (uint8_t)clampi(*m->p + d, m->lo, m->hi); }
     sync_all();
 }
@@ -703,7 +934,7 @@ static void menu_adjust(int sel, int d)
 static void button(int b, bool down)
 {
     char v[24];
-    if (b == BTN_SHIFT) { U.shift = down; return; }
+    if (b == BTN_SHIFT) { U.shift = down; if (down && U.page) U.page = PAGE_NONE; return; }   /* SHIFT leaves a page */
     if (b == BTN_OVERDUB && !down) {                 /* (+) released: a tap generates, a hold only set things */
         if (U.gen_hold) { U.gen_hold = false; if (!U.gen_used) do_generate(); }
         return;
@@ -713,10 +944,15 @@ static void button(int b, bool down)
         if (b == BTN_MINUS || b == BTN_PLUS) { menu_adjust(U.menu_sel, b == BTN_PLUS ? 1 : -1); return; }
         if (b == BTN_ENC) { U.menu_open = false; return; }
     }
+    if (U.page) {                                    /* SAVE / LOAD / SETUP: - + value, push = do it; BANK flips T1-8 / T9-16 */
+        if (b == BTN_MINUS || b == BTN_PLUS) { page_value(b == BTN_PLUS ? 1 : -1); return; }
+        if (b == BTN_ENC) { page_push(); return; }
+        if (b != BTN_BANK) U.page = PAGE_NONE;       /* any other button leaves the page and does its own job */
+    }
     if (U.arp_page && b != BTN_ARP && b != BTN_LATCH) U.arp_page = false;   /* any other button leaves the arp page */
     switch (b) {
     case BTN_OCT_DOWN: case BTN_OCT_UP:
-        if (U.shift) { popup(b == BTN_OCT_UP ? "SAVE" : "PROJECT SETUP", "with storage"); break; }
+        if (U.shift) { page_open(b == BTN_OCT_UP ? PAGE_SAVE : PAGE_SETUP); return; }
         if (button_held(BTN_OCT_DOWN) && button_held(BTN_OCT_UP)) {   /* both: reset + panic */
             all_notes_off(); fx_panic(); S.octave = 0; S.pad_octave = 0; midi_panic(0xFFFF);
             popup("PANIC", "octaves reset");
@@ -751,13 +987,13 @@ static void button(int b, bool down)
         U.menu_open = true;
         break;
     case BTN_PLUGIN:
-        if (U.shift) popup("LOAD", "with storage");
+        if (U.shift) { page_open(PAGE_LOAD); return; }
         break;
     case BTN_UNDO:
         if (U.shift) do_redo(); else do_undo();
         break;
-    case BTN_LOOP:
-        if (U.shift) do_clear_track();
+    case BTN_LOOP:                                   /* clear: the current track, SHIFT = the whole pattern */
+        if (U.shift) do_clear_pattern(); else do_clear_track();
         break;
     case BTN_PLAY:
         if (U.shift) {                               /* CONTINUE: from where it stopped */
@@ -784,6 +1020,7 @@ static void button(int b, bool down)
 /* ------------------------------------------------------------------ events */
 void app_event(const input_ev_t *e)
 {
+    if (e->type != EV_PAD_PRESSURE) last_input_ms = g_ms;   /* autosave waits until nothing is touched */
     switch (e->type) {                               /* anything else touched closes the undo window */
     case EV_KEY_ON: undo_close(); break;
     case EV_PAD_ON: if (!U.gen_hold && !U.shift) undo_close(); break;
@@ -799,7 +1036,8 @@ void app_event(const input_ev_t *e)
     case EV_PAD_PRESSURE: if (cur_ch() < 16 && !S.arp_on) midi3((uint8_t)(0xD0 | cur_ch()), e->b, 0); break;
     case EV_KNOB: knob(e->a, e->d); break;
     case EV_ENC:
-        if (U.menu_open) U.menu_sel = (uint8_t)clampi(U.menu_sel + e->d, 0, menu_count() - 1);
+        if (U.page) page_turn(e->d);
+        else if (U.menu_open) U.menu_sel = (uint8_t)clampi(U.menu_sel + e->d, 0, menu_count() - 1);
         else sound_step(e->d);
         break;
     case EV_PITCH: if (cur_ch() < 16) midi3((uint8_t)(0xE0 | cur_ch()), (uint8_t)((e->d + 8192) & 0x7F), (uint8_t)((e->d + 8192) >> 7)); break;
@@ -837,6 +1075,15 @@ void app_midi_in(const uint8_t p[4])
 static void leds(void)
 {
     static const uint8_t HUE[3][3] = { { 0, 10, 32 }, { 4, 32, 6 }, { 32, 12, 0 } };   /* tonic, subdominant, dominant */
+    if (U.shift && !U.gen_hold) {                    /* SHIFT: the patterns. current bright, stored dim, queued blinking */
+        uint16_t stored = proj_pattern_mask(U.project);
+        for (int p = 0; p < 8; p++) {
+            int pat = p + (U.bank_b ? 8 : 0);
+            uint8_t w = pat == U.pattern_q ? (((g_ms / 100) & 1) ? 24 : 0) : pat == U.pattern ? 24 : (stored >> pat & 1) ? 3 : 0;
+            if (U.copy_armed && pat != U.pattern && !w) w = ((g_ms / 300) & 1) ? 2 : 0;   /* copy: the free ones pulse */
+            pad_rgb(p, w, w, w);
+        }
+    } else
     for (int p = 0; p < 8; p++) {
         int pad = p + (U.bank_b ? 8 : 0);
         const uint8_t *h = HUE[pad_fn[pad]];
@@ -875,7 +1122,7 @@ void app_init(void)
     looper_init(&LOOP, loop_out, NULL);
     looper_init(&SNAP, loop_out, NULL);
     looper_set_length(&LOOP, LOOP_LENS[S.loop_len % LOOP_LEN_COUNT]);
-    sync_all();
+    storage_boot();                                  /* the last project and its pattern (sync_all inside) */
 }
 
 void app_poll(void)
@@ -913,6 +1160,7 @@ void app_poll(void)
     FX.echo_ms = tempo_ms_per_tick() * 18;           /* dotted 1/8 */
     FX.ratchet_ms = tempo_ms_per_tick() * 3;         /* 1/32 */
     fx_poll(g_ms);
+    storage_poll();
     static uint32_t led_t;
     if (g_ms - led_t >= 20) { led_t = g_ms; leds(); }
 }

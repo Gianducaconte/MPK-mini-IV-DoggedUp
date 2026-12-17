@@ -6,6 +6,7 @@
 
 extern volatile uint32_t g_ms;       /* milliseconds, SysTick 1 kHz */
 extern volatile uint32_t g_ticks;    /* 20 us ticks, TMR3 50 kHz: matrix, encoder, ADC, LEDs, DIN, TE1 */
+extern bool g_cyc_ok;                /* the CPU cycle counter runs: g_ms and g_ticks count real time (clock.c) */
 extern uint32_t g_reset_flags;       /* CRM ctrlsts as found at reset (startup.c clears the flags) */
 bool clock_init(void);               /* 216 MHz from the 12 MHz crystal; false = crystal did not start (HICK) */
 void delay_ms(uint32_t ms);
