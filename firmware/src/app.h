@@ -32,7 +32,6 @@ typedef struct {
     uint8_t  page_sel;
     bool     unsaved;           /* the current pattern has changes its saved copy doesn't (a working copy exists) */
     bool     pattern_view;      /* SHIFT + PATTERN key: all 16 tracks on the screen */
-    bool     edit_page;         /* SHIFT + EDIT key: settings for every track of the pattern */
     uint8_t  pop_kind;          /* POP_TEXT, POP_KNOB (pop_knob: which of the 8), POP_FX (pop_fx, full screen), POP_TRACK */
     int8_t   pop_knob;          /* 0..7: the knob just turned (its spot on the panel); -1 = none */
     uint8_t  pop_fx;            /* FXV_*: the effect drawn by a POP_FX */
@@ -58,8 +57,7 @@ extern looper_t LOOP;
 enum { LOOP_LEN_COUNT = 6 };
 extern const uint16_t LOOP_LENS[LOOP_LEN_COUNT];
 extern const char *const LOOP_LEN_NAMES[LOOP_LEN_COUNT];
-int  gen_page_item(int k, const char **name, char *value, int vlen);   /* knob k while (+) is held */
-int  edit_page_item(int k, const char **name, char *value, int vlen);  /* knob k on the pattern edit page (SHIFT + EDIT key) */
+int  gen_page_item(int k, const char **name, char *value, int vlen, bool brief);   /* knob k while (+) is held */
 #define NO_PACK 0xFF
 extern uint8_t g_scale, g_pack;
 int  sound_count(void);
@@ -76,7 +74,8 @@ bool app_track_has_notes(int t);
 
 int  menu_count(void);
 void menu_item(int i, const char **name, char *value, int vlen);
-int  arp_page_item(int k, const char **name, char *value, int vlen);   /* knob k on the arp page */
+int  arp_page_item(int k, const char **name, char *value, int vlen, bool brief);   /* knob k on the arp page; brief: a
+                                                                        short form for a box that is not being turned */
 uint32_t app_mem_used(void);
 uint32_t app_mem_capacity(void);
 bool app_saving(void);               /* a pattern is being written */
@@ -85,3 +84,4 @@ uint16_t app_pattern_mask(void);     /* the patterns that hold notes */
 uint8_t app_stutter(void);           /* 0 off, 1..4 = 1/4 .. 1/32 */
 
 void ui_draw(void);
+void ui_splash(const char *line, bool problem);

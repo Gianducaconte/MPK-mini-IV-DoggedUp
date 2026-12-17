@@ -1,4 +1,4 @@
-/* MPK mini IV DoggedUp: renders the screen design (design/ui.c, the firmware's own drawing code) on the computer.
+/* MPK mini IV DoggedUp: draws the keyboard's screen (src/ui.c, the firmware's own drawing code) on the computer.
  * Each scene sets the state the keyboard would be in and writes the 160 x 80 frame as a PPM into the folder given;
  * design/sheet.py turns them into enlarged PNGs and one contact sheet. `make -C firmware shots`. */
 #include "app.h"
@@ -19,7 +19,7 @@ uint32_t tempo_tick_count(void) { return ticks; }
 uint16_t tempo_bpm_display(void) { return bpm; }
 bool tempo_external(void) { return playing_ext; }
 bool tempo_clockin(void) { return clockin; }
-uint16_t shot_sounding(void) { return sounding; }   /* design/ui.c is built with fx_sounding renamed to this */
+uint16_t shot_sounding(void) { return sounding; }   /* src/ui.c is built with fx_sounding renamed to this */
 bool usb_mounted(void) { return true; }
 bool app_pad_held(void) { return pad_held; }
 bool app_saving(void) { return false; }
@@ -27,12 +27,6 @@ uint16_t app_pattern_mask(void) { return pmask; }
 uint8_t app_stutter(void) { return stut; }
 static bool unsaved_shot;
 bool app_unsaved(void) { return unsaved_shot; }
-int edit_page_item(int k, const char **name, char *v, int n)
-{
-    static const char *const N[8] = { "PITCH", "VELO", "LEN", "SWING", "GRID", "LOOSE", "THIN", "NUDGE" };
-    static const char *const V[8] = { "+2", "90%", "120%", "56%", "1/16", "10%", "0%", "-1" };
-    *name = N[k]; snprintf(v, (size_t)n, "%s", V[k]); return 8;
-}
 uint32_t app_mem_used(void) { return 28470; }
 uint32_t app_mem_capacity(void) { return 83968; }
 bool app_track_has_notes(int t)
@@ -45,17 +39,19 @@ bool sound_is_style(int s) { return s >= SCALE_COUNT - 1; }
 const char *sound_name(int s) { return sound_is_style(s) ? PACKS[s - (SCALE_COUNT - 1)].name : SCALES[s].name; }
 static int find_sound(const char *n) { for (int s = 0; s < sound_count(); s++) if (!strcmp(sound_name(s), n)) return s; return 0; }
 
-int gen_page_item(int k, const char **name, char *v, int n)
+int gen_page_item(int k, const char **name, char *v, int n, bool brief)
 {
-    static const char *const N[8] = { "VOICE", "LEN", "DENS", "REG", "BEAT", "MUT", "BARS", "EVO" };
-    static const char *const V[8] = { "POLY", "60%", "35%", "+1", "EUCL", "15%", "2", "x4" };
-    *name = N[k]; snprintf(v, (size_t)n, "%s", V[k]); return 8;
+    static const char *const N[8] = { "VOICE", "LEN", "DENS", "OCT", "BEAT", "MUT", "BARS", "EVO" };   /* as app.c */
+    static const char *const V[8] = { "Chords+mel", "60%", "35%", "+1", "Straight", "15%", "2", "every 4" };
+    static const char *const B[8] = { "C+mel", "60%", "35%", "+1", "Even", "15%", "2", "4" };
+    *name = N[k]; snprintf(v, (size_t)n, "%s", (brief ? B : V)[k]); return 8;
 }
-int arp_page_item(int k, const char **name, char *v, int n)
+int arp_page_item(int k, const char **name, char *v, int n, bool brief)
 {
-    static const char *const N[8] = { "RATE", "SWNG", "MODE", "OCT", "LTCH", "SYNC", "GATE", "BPM" };
-    static const char *const V[8] = { "1/16", "57%", "UP", "2", "ON", "BAR", "60%", "122" };
-    *name = N[k]; snprintf(v, (size_t)n, "%s", V[k]); return 8;
+    static const char *const N[8] = { "RATE", "SWING", "MODE", "OCT", "LATCH", "SYNC", "GATE", "BPM" };
+    static const char *const V[8] = { "1/16T", "57%", "Up/Dn Incl", "2", "On", "Bar", "60%", "122" };
+    static const char *const B[8] = { "1/16T", "57%", "Incl", "2", "On", "Bar", "60%", "122" };
+    *name = N[k]; snprintf(v, (size_t)n, "%s", (brief ? B : V)[k]); return 8;
 }
 int menu_count(void) { return 14; }
 void menu_item(int i, const char **name, char *v, int n)
@@ -112,9 +108,8 @@ static void notify(uint8_t kind, const char *title, const char *detail)
     U.notify_since = g_ms - 500; U.notify_until = g_ms + 800;
 }
 static const char *dir;
-static void shot(const char *name)
+static void save(const char *name)                   /* the frame as it is */
 {
-    ui_draw();
     char path[512]; snprintf(path, sizeof path, "%s/%s.ppm", dir, name);
     FILE *f = fopen(path, "wb");
     fprintf(f, "P6\n%d %d\n255\n", LCD_W, LCD_H);
@@ -125,6 +120,7 @@ static void shot(const char *name)
     }
     fclose(f);
 }
+static void shot(const char *name) { ui_draw(); save(name); }
 
 int main(int argc, char **argv)
 {
@@ -156,12 +152,12 @@ int main(int argc, char **argv)
     base(); U.arp_page = true; S.arp_on = 1; U.last_knob = 0; shot("22-arp");
     base(); S.fx_speed = 2; fxpop(FXV_SPEED, 7, true); shot("26-fx-speed");
     base(); S.fx_shift = 2; fxpop(FXV_SHIFT, 1, true); shot("27-fx-shift");
-    base(); notify(NOTIFY_CLEARED, "Track 5 cleared", "UNDO to restore"); shot("30-note-clear-track");
+    base(); notify(NOTIFY_CLEARED, "Track 16 cleared", "UNDO to restore"); shot("30-note-clear-track");
     base(); notify(NOTIFY_CLEARED, "Pattern cleared", "UNDO to restore"); shot("31-note-clear-pattern");
     base(); notify(NOTIFY_SAVED, "Saved", "pattern 3"); shot("32-note-saved");
     base(); notify(NOTIFY_LOADED, "Reloaded", "P3 as saved"); shot("33-note-loaded");
     base(); notify(NOTIFY_COPIED, "Duplicated", "P3 to P4"); shot("33b-note-duplicated");
-    base(); notify(NOTIFY_PROBLEM, "Not saved yet", "SHIFT + OCT+ saves"); shot("33c-note-not-saved");
+    base(); notify(NOTIFY_PROBLEM, "Not saved yet", "save it first"); shot("33c-note-not-saved");
     base(); notify(NOTIFY_SAVED, "Backed up", "to the computer"); shot("34-note-backup");
     base(); notify(NOTIFY_UNDO, "Undo", "last part"); shot("35-note-undo");
     base(); notify(NOTIFY_REDO, "Redo", "back again"); shot("36-note-redo");
@@ -170,7 +166,12 @@ int main(int argc, char **argv)
     base(); unsaved_shot = true; shot("01b-home-unsaved");
     base(); U.pattern_view = true; shot("40-pattern-view");
     base(); U.pattern_view = true; LOOP.recording = true; U.track = 9; LOOP.length = 4 * LOOP_BAR; LOOP.edits++; shot("41-pattern-view-rec");
-    base(); U.edit_page = true; U.last_knob = 0; shot("42-edit-page");
+    base(); U.gen_hold = true; U.gen_used = true; U.last_knob = 0; shot("21b-generator-voice");
+    base(); U.arp_page = true; S.arp_on = 1; U.last_knob = 2; shot("22b-arp-mode");
+    base(); U.arp_page = true; S.arp_on = 1; U.last_knob = 3; shot("22c-arp-mode-other");
+    base(); snprintf(U.pop_title, sizeof U.pop_title, "EDIT PAGE"); snprintf(U.pop_value, sizeof U.pop_value, "Coming later");
+            U.pop_kind = POP_TEXT; U.pop_until = g_ms + 1000; shot("43-edit-later");
+    ui_splash("build 0.16", false); save("00-splash");
     base(); U.page = PAGE_SETUP; U.page_sel = 2; S.track_ch[2] = 9; S.track_ch[5] = CH_OFF; shot("25-setup");
     return 0;
 }
