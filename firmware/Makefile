@@ -7,7 +7,7 @@ OBJCOPY = $(CROSS)objcopy
 SIZE    = $(CROSS)size
 TUSB    = lib/tinyusb/src
 AT32    = lib/at32f402_405
-VERSION ?= 00.16
+VERSION ?= 00.17
 
 # The define names the part for Artery's header. AT32F405RCT7_7 (LQFP64 7x7, 256 KiB) is the superset of the F402
 # registers; nothing here uses the F405-only high-speed USB, so the same build runs on either chip.
@@ -56,7 +56,8 @@ shots:
 	@mkdir -p $(BUILD)/shots
 	cc -std=c11 -O1 -Wall -Wextra -Isrc -Icore -DLOOP_MAX_EVENTS=2500 -Dfx_sounding=shot_sounding -c src/ui.c -o $(BUILD)/ui_shots.o
 	cc -std=c11 -O1 -Wall -Wextra -Isrc -Icore -DLOOP_MAX_EVENTS=2500 design/shots.c $(BUILD)/ui_shots.o src/fonts.c \
-	   src/settings.c core/*.c -o $(BUILD)/ui_shots && rm -f $(BUILD)/shots/* && $(BUILD)/ui_shots $(BUILD)/shots && python3 design/sheet.py $(BUILD)/shots
+	   src/settings.c core/*.c -o $(BUILD)/ui_shots && rm -rf $(BUILD)/shots/* && mkdir -p $(BUILD)/shots/frames \
+	   && $(BUILD)/ui_shots $(BUILD)/shots && python3 design/sheet.py $(BUILD)/shots
 # the screen fonts from Barlow (SIL OFL) installed on this computer: only when the sizes or characters change
 fonts:
 	python3 design/mkfont.py src/fonts.c src/fonts.h

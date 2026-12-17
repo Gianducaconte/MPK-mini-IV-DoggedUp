@@ -31,14 +31,17 @@ typedef struct {
     uint8_t  page;              /* PAGE_SETUP (page_sel = the chosen track) */
     uint8_t  page_sel;
     bool     unsaved;           /* the current pattern has changes its saved copy doesn't (a working copy exists) */
-    bool     pattern_view;      /* SHIFT + PATTERN key: all 16 tracks on the screen */
+    bool     pattern_view;      /* SHIFT + PATTERN key held: all 16 tracks on the screen */
     uint8_t  pop_kind;          /* POP_TEXT, POP_KNOB (pop_knob: which of the 8), POP_FX (pop_fx, full screen), POP_TRACK */
     int8_t   pop_knob;          /* 0..7: the knob just turned (its spot on the panel); -1 = none */
     uint8_t  pop_fx;            /* FXV_*: the effect drawn by a POP_FX */
     uint8_t  wheel_fx;          /* FXV_*: what the mod wheel plays (FXV_MOD = plain CC 1) */
     bool     wheel_pick;        /* SHIFT + mod wheel: picking the wheel's effect */
     uint8_t  wheel_pos;         /* the wheel, 0..127 */
-    int8_t   last_knob;         /* the knob last turned on the generator / arp page, -1 = none */
+    int8_t   last_knob;         /* the knob last turned on the generator / arp / edit page, -1 = none */
+    bool     edit_page;         /* SHIFT + EDIT key: settings over every track of the pattern */
+    uint8_t  strings;           /* the wheel as a pick (wheel on Strum): strings of the chord fretted, 0 = no pad */
+    uint32_t pluck_ms[6];       /* when each string was last plucked (g_ms), low string first */
     uint8_t  notify_kind;       /* a notification: something happened (NOTIFY_*), over the screen until notify_until */
     char     notify_title[20], notify_detail[32];
     uint32_t notify_until, notify_since;
@@ -47,7 +50,7 @@ enum { NOTIFY_DONE = 0, NOTIFY_CLEARED, NOTIFY_SAVED, NOTIFY_LOADED, NOTIFY_COPI
 enum { POP_TEXT = 0, POP_KNOB, POP_FX, POP_TRACK };
 /* the effects the screen draws, in the wheel picker's order (bottom of the wheel first) */
 enum { FXV_MOD = 0, FXV_STRUM, FXV_OCTAVER, FXV_ECHO, FXV_RATCHET, FXV_GATE, FXV_DRIFT, FXV_SHIFT, FXV_HARMONY,
-       FXV_STUTTER, FXV_SPEED, FXV_COUNT };
+       FXV_STUTTER, FXV_SPEED, FXV_BLOOM, FXV_OFF, FXV_COUNT };   /* FXV_OFF: the wheel sends nothing */
 enum { PAGE_NONE = 0, PAGE_SETUP };
 
 extern ui_state_t U;
@@ -58,6 +61,7 @@ enum { LOOP_LEN_COUNT = 6 };
 extern const uint16_t LOOP_LENS[LOOP_LEN_COUNT];
 extern const char *const LOOP_LEN_NAMES[LOOP_LEN_COUNT];
 int  gen_page_item(int k, const char **name, char *value, int vlen, bool brief);   /* knob k while (+) is held */
+int  edit_page_item(int k, const char **name, char *value, int vlen, bool brief);  /* knob k on the edit page */
 #define NO_PACK 0xFF
 extern uint8_t g_scale, g_pack;
 int  sound_count(void);
@@ -84,4 +88,5 @@ uint16_t app_pattern_mask(void);     /* the patterns that hold notes */
 uint8_t app_stutter(void);           /* 0 off, 1..4 = 1/4 .. 1/32 */
 
 void ui_draw(void);
+void app_wheel_swap(void);                  /* the wheel's own setting of its effect into S and back (for the screen) */
 void ui_splash(const char *line, bool problem);

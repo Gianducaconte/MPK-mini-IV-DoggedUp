@@ -24,6 +24,9 @@ static void lfx(uint8_t ch, uint8_t n, uint8_t v, void *c) { (void)c; fx_note(ch
 static void fx_run(uint32_t from, uint32_t to) { for (fx_now = from; fx_now <= to; fx_now++) fx_poll(fx_now); }
 static void run(looper_t *l, int from, int to) { for (int p = from; p <= to; p++) looper_advance(l, (uint16_t)p); }
 
+static int poly_ons[16], poly_bal[16][128];
+static void poly_out(uint8_t ch, uint8_t n, uint8_t v, void *c) { (void)c; if (v) { poly_ons[ch & 15]++; poly_bal[ch & 15][n]++; } else poly_bal[ch & 15][n]--; }
+static int poly_sounding(void) { int k = 0; for (int c = 0; c < 16; c++) for (int n = 0; n < 128; n++) k += poly_bal[c][n] != 0; return k; }
 static int fails;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
 
@@ -596,6 +599,60 @@ int main(void)
         for (int i = 0; i < 400; i++, now++) fx_poll(now);                                  /* let echoes finish */
         int s = ch_sounding(); CHECK(s == 0);
         if (s) for (int c = 0; c < 16; c++) for (int n = 0; n < 128; n++) if (chbal[c][n]) printf("  stuck ch%d note %d\n", c + 1, n);
+    }
+    {   /* ---- tracks of their own length (polymeter): one playhead, each track at pos % its length ---- */
+        static looper_t P;
+        looper_init(&P, poly_out, NULL);
+        looper_set_length(&P, 2 * LOOP_BAR);                         /* the pattern: 2 bars */
+        looper_set_track_length(&P, 0, 16 * LOOP_BAR);               /* track 0: 16 bars of its own */
+        CHECK(looper_cycle(&P) == 16 * LOOP_BAR && looper_len_of(&P, 1) == 2 * LOOP_BAR);
+        looper_insert(&P, 9 * LOOP_BAR, 0, 60, 100); looper_insert(&P, 9 * LOOP_BAR + 48, 0, 60, 0);   /* bar 10 of 16 */
+        looper_insert(&P, 0, 1, 64, 100); looper_insert(&P, 48, 1, 64, 0);                             /* bar 1 of 2 */
+        CHECK(P.n == 4 && P.ev[0].pos == 9 * LOOP_BAR);              /* stored where its track is, not wrapped */
+        looper_play(&P, true); P.pos = (uint16_t)(looper_cycle(&P) - 1);
+        memset(poly_ons, 0, sizeof poly_ons);
+        for (int k = 0; k < 16 * LOOP_BAR; k++) looper_advance(&P, (uint16_t)(P.pos + 1));
+        CHECK(poly_ons[0] == 1 && poly_ons[1] == 8);                 /* 16 bars: track 0 once, track 1 eight times */
+        CHECK(poly_sounding() == 0);
+        /* recording on the 2-bar track while the playhead is in bar 7 lands in its own bar 1 */
+        P.pos = (uint16_t)(6 * LOOP_BAR + 10); looper_record(&P, true);
+        looper_input(&P, 1, 67, 90); looper_advance(&P, (uint16_t)(P.pos + 20)); looper_input(&P, 1, 67, 0);
+        looper_record(&P, false);
+        int found = 0; for (int i = 0; i < P.n; i++) if (P.ev[i].note == 67 && P.ev[i].vel) found = P.ev[i].pos == 10;
+        CHECK(found);
+        /* the pattern shortened under a track that follows it: its notes past the end wait, silent, and come back */
+        looper_play(&P, false); looper_set_track_length(&P, 0, 0);    /* track 0 follows the 2-bar pattern now */
+        CHECK(looper_cycle(&P) == 2 * LOOP_BAR);
+        looper_play(&P, true); P.pos = (uint16_t)(looper_cycle(&P) - 1);
+        memset(poly_ons, 0, sizeof poly_ons);
+        for (int k = 0; k < 16 * LOOP_BAR; k++) looper_advance(&P, (uint16_t)(P.pos + 1));
+        CHECK(poly_ons[0] == 0 && poly_ons[1] == 16);                /* bar 10 is past the end: silent, still stored;
+                                                                        track 1 (two notes now) eight times */
+        looper_play(&P, false); looper_set_length(&P, 16 * LOOP_BAR); looper_play(&P, true);
+        P.pos = (uint16_t)(looper_cycle(&P) - 1); memset(poly_ons, 0, sizeof poly_ons);
+        for (int k = 0; k < 16 * LOOP_BAR; k++) looper_advance(&P, (uint16_t)(P.pos + 1));
+        CHECK(poly_ons[0] == 1 && poly_ons[1] == 2);                 /* 16 bars again: it is back (track 1 follows too) */
+        looper_play(&P, false);
+        CHECK(poly_sounding() == 0);
+    }
+    {   /* ---- the mod wheel's effect plays on its own track only ---- */
+        static fx_cfg_t W; static theory_cfg_t wt; wt.root = 0; wt.scale = 0;
+        W.out = fxout; W.theory = &wt; W.echo_ms = 300; W.ratchet_ms = 50; fx_init(&W);
+        CHECK(W.wheel_track == FX_NO_TRACK);
+        memset(chbal, 0, sizeof chbal);
+        W.wheel_track = 1; W.wheel_fx = FXW_OCTAVER; W.wheel_val = OCT_UP1;      /* octave up, on track 2 */
+        fx_note_trk(0, 0, 60, 100, 0, FXS_LIVE); fx_note_trk(1, 1, 60, 100, 0, FXS_LIVE);
+        CHECK(chbal[0][60] && !chbal[0][72]);                    /* track 1 (channel 1): as played */
+        CHECK(chbal[1][60] && chbal[1][72]);                     /* track 2 (channel 2): with its octave */
+        fx_note_trk(0, 0, 60, 0, 10, FXS_LIVE); fx_note_trk(1, 1, 60, 0, 10, FXS_LIVE);
+        W.wheel_fx = FXW_BLOOM; W.wheel_val = 2;                   /* bloom on track 2: octave + fifth */
+        fx_note_trk(0, 0, 62, 100, 20, FXS_LOOP); fx_note_trk(1, 1, 62, 100, 20, FXS_LOOP);
+        CHECK(chbal[0][62] && !chbal[0][74]);
+        CHECK(chbal[1][62] && chbal[1][74] && chbal[1][81]);   /* D: D5 and A5 over it */
+        fx_note_trk(0, 0, 62, 0, 30, FXS_LOOP); fx_note_trk(1, 1, 62, 0, 30, FXS_LOOP);
+        fx_note(2, 64, 100, 40, FXS_LIVE); CHECK(chbal[2][64] && !chbal[2][76]);   /* no track named: no wheel */
+        fx_note(2, 64, 0, 50, FXS_LIVE);
+        CHECK(ch_sounding() == 0);
     }
     printf(fails ? "%d FAILURES\n" : "all core tests passed\n", fails);
     return fails != 0;

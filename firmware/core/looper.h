@@ -18,7 +18,9 @@ typedef struct {
     uint16_t n;               /* events in ev[], hidden ones included */
     uint16_t hidden;          /* how many of them are hidden */
     uint16_t length;          /* in 96 PPQN units */
-    uint16_t pos;             /* current playhead */
+    uint16_t tlen[16];        /* a track's own length (track = ev.ch & 15), 0 = the loop's length; every length must
+                                 divide the longest (the IV's are half a bar times a power of two) */
+    uint16_t pos;             /* current playhead, 0 .. looper_cycle(): a track is at pos % its length */
     bool playing, recording;
     uint8_t layer;            /* current overdub pass id (1..255) */
     uint8_t quant;            /* record quantize grid in 96 PPQN units, 0 = off */
@@ -35,6 +37,11 @@ typedef struct {
  * and anything that ends a recording pass (stop, record off, undo, clear, a new pass) closes the held notes first. */
 void looper_init(looper_t *l, loop_out_fn out, void *ctx);
 void looper_set_length(looper_t *l, uint16_t len);
+/* Tracks of their own length (polymeter): a 2-bar track goes round 8 times in a 16-bar one. A track's notes past its
+ * length (it was longer once) stay, silent, until it is long enough again. */
+void looper_set_track_length(looper_t *l, uint8_t ch, uint16_t len);   /* 0 = the loop's length */
+static inline uint16_t looper_len_of(const looper_t *l, uint8_t ch) { uint16_t t = l->tlen[ch & 15]; return t ? t : l->length; }
+uint16_t looper_cycle(const looper_t *l);         /* the playhead's round: the longest of the loop and its tracks */
 void looper_play(looper_t *l, bool on);           /* start from 0 / stop (sounding notes released) */
 void looper_record(looper_t *l, bool on);         /* overdub on/off; starts playback if needed */
 void looper_new_pass(looper_t *l);                /* while recording: close held notes, continue in a new pass */

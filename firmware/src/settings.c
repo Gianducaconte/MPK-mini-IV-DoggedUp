@@ -47,6 +47,7 @@ static const sfield_t FIELDS[] = {
     FV(40, SK_PATTERN, loop_len), FV(41, SK_GLOBAL, metronome),
     FG(42, voices), FG(43, length), FG(44, density), FG(45, reg), FG(46, rhythm),
     FA(47, SK_SETUP, gen_mut), FA(48, SK_SETUP, gen_evolve),
+    FV(49, SK_PATTERN, fx_bloom), FA(50, SK_PATTERN, track_len),
 };
 #define NFIELDS (int)(sizeof FIELDS / sizeof FIELDS[0])
 static uint8_t *at(settings_t *s, const sfield_t *f, int i) { return (uint8_t *)s + f->off + (size_t)i * f->stride; }

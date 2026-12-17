@@ -10,7 +10,7 @@
 #include "settings.h"
 #include <stdio.h>
 #include <stdlib.h>
-#define SETTINGS_PADDING 1                          /* the last byte: the struct is padded to an even size (bpm is uint16_t) */
+#define SETTINGS_PADDING 0                          /* every byte is in a field (fx_bloom took the last padding byte) */
 
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; if (fails < 25) { printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); } } } while (0)

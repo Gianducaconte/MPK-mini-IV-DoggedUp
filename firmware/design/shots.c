@@ -27,6 +27,8 @@ uint16_t app_pattern_mask(void) { return pmask; }
 uint8_t app_stutter(void) { return stut; }
 static bool unsaved_shot;
 bool app_unsaved(void) { return unsaved_shot; }
+const char *const LOOP_LEN_NAMES[LOOP_LEN_COUNT] = { "1/2 bar", "1 bar", "2 bars", "4 bars", "8 bars", "16 bars" };   /* as app.c */
+void app_wheel_swap(void) {}
 uint32_t app_mem_used(void) { return 28470; }
 uint32_t app_mem_capacity(void) { return 83968; }
 bool app_track_has_notes(int t)
@@ -39,6 +41,12 @@ bool sound_is_style(int s) { return s >= SCALE_COUNT - 1; }
 const char *sound_name(int s) { return sound_is_style(s) ? PACKS[s - (SCALE_COUNT - 1)].name : SCALES[s].name; }
 static int find_sound(const char *n) { for (int s = 0; s < sound_count(); s++) if (!strcmp(sound_name(s), n)) return s; return 0; }
 
+int edit_page_item(int k, const char **name, char *v, int n, bool brief)
+{
+    static const char *const N[8] = { "PITCH", "VELO", "LEN", "SWING", "GRID", "LOOSE", "THIN", "NUDGE" };
+    static const char *const V[8] = { "+2", "90%", "120%", "56%", "1/16", "10%", "0%", "-1/64" };
+    (void)brief; *name = N[k]; snprintf(v, (size_t)n, "%s", V[k]); return 8;
+}
 int gen_page_item(int k, const char **name, char *v, int n, bool brief)
 {
     static const char *const N[8] = { "VOICE", "LEN", "DENS", "OCT", "BEAT", "MUT", "BARS", "EVO" };   /* as app.c */
@@ -121,6 +129,32 @@ static void save(const char *name)                   /* the frame as it is */
     fclose(f);
 }
 static void shot(const char *name) { ui_draw(); save(name); }
+/* a short film: frames 40 ms apart (as the keyboard draws them) into frames/, for design/sheet.py to make a GIF */
+typedef void (*scene_fn)(int frame);
+static void film(const char *name, int frames, scene_fn scene)
+{
+    uint32_t t0 = g_ms;
+    for (int f = 0; f < frames; f++) {
+        g_ms = t0 + (uint32_t)f * 40; U.pop_until = g_ms + 1000;
+        scene(f);
+        char nm[96]; snprintf(nm, sizeof nm, "frames/%s-%03d", name, f);
+        shot(nm);
+    }
+    g_ms = t0;
+}
+static int pick_from = 0;
+static void pick_scene(int f)                         /* the wheel swept up and down over an Am7 */
+{
+    int w = f < 25 ? f * 127 / 24 : (49 - f) * 127 / 24;
+    if (w < 0) w = 0;
+    for (int i = 0; i < 6; i++) {
+        int at = (i + 1) * 128 / 7;
+        if ((pick_from < at && w >= at) || (w < at && pick_from >= at)) U.pluck_ms[i] = g_ms;
+    }
+    pick_from = w; U.wheel_pos = (uint8_t)w;
+}
+static void still(int f) { (void)f; }
+static void wheel_scene(int f) { U.wheel_pos = (uint8_t)(64 + 60 * ((f % 30) < 15 ? (f % 15) : 15 - (f % 15)) / 15 - 30); }
 
 int main(int argc, char **argv)
 {
@@ -143,7 +177,36 @@ int main(int argc, char **argv)
     base(); S.fx_drift = 3; fxpop(FXV_DRIFT, 0, true); shot("13-fx-drift");
     base(); S.fx_harmony = HARM_3RD; fxpop(FXV_HARMONY, 5, false); U.shift = false; shot("14-fx-harmony");
     base(); stut = 2; fxpop(FXV_STUTTER, 6, true); shot("15-fx-stutter");
-    base(); S.fx_strum = 45; U.wheel_pos = 64; fxpop(FXV_STRUM, -1, false); shot("16-wheel-strum");
+    base(); U.wheel_fx = FXV_STRUM; U.strings = 6; snprintf(U.chord_name, sizeof U.chord_name, "Am7");
+            U.pluck_ms[2] = g_ms - 60; U.pluck_ms[3] = g_ms - 140; U.pluck_ms[1] = g_ms - 400; for (int i = 0; i < 6; i++) if (!U.pluck_ms[i]) U.pluck_ms[i] = g_ms - 5000;
+            U.wheel_pos = 70; fxpop(FXV_STRUM, -1, false); shot("16-wheel-strum");
+    base(); U.wheel_fx = FXV_STRUM; U.wheel_pos = 30; fxpop(FXV_STRUM, -1, false); shot("16b-wheel-strum-no-pad");
+    base(); S.fx_bloom = 1; fxpop(FXV_BLOOM, -1, false); shot("44a-fx-bloom-1");
+    base(); S.fx_bloom = 2; fxpop(FXV_BLOOM, -1, false); shot("44-fx-bloom-2");
+    base(); S.fx_bloom = 3; fxpop(FXV_BLOOM, -1, false); shot("44b-fx-bloom-3");
+    base(); S.fx_bloom = 0; fxpop(FXV_BLOOM, -1, false); shot("44c-fx-bloom-0");
+    base(); S.fx_bloom = 4; g_ms = 1180; fxpop(FXV_BLOOM, -1, false); shot("45-fx-bloom-sparkle"); g_ms = 1000;
+    base(); U.wheel_pos = 90; fxpop(FXV_MOD, -1, false); shot("46-mod-wheel");
+    base(); fxpop(FXV_OFF, -1, false); shot("47-wheel-off");
+    base(); U.wheel_pick = true; U.shift = true; U.wheel_pos = 110; S.fx_bloom = 3; shot("17c-picker-bloom");
+    base(); U.wheel_pick = true; U.shift = true; U.wheel_pos = 125; shot("17d-picker-off");
+    base(); U.edit_page = true; U.last_knob = 3; shot("42-edit-page");
+    base(); U.pattern_view = true; LOOP.length = 2 * LOOP_BAR; LOOP.tlen[0] = 8 * LOOP_BAR; LOOP.tlen[2] = LOOP_BAR;
+            S.track_len[2] = 2; LOOP.edits++; LOOP.pos = 1500; U.track = 2; shot("41b-pattern-view-own-bars");
+    base(); U.track = 2; S.track_len[2] = 2; LOOP.tlen[2] = LOOP_BAR; popup(POP_TRACK, -1, "", ""); shot("06b-track-own-bars");
+    /* films */
+    base(); U.wheel_fx = FXV_STRUM; U.strings = 6; snprintf(U.chord_name, sizeof U.chord_name, "Am7"); pick_from = 0;
+            for (int i = 0; i < 6; i++) U.pluck_ms[i] = g_ms - 5000; fxpop(FXV_STRUM, -1, false); film("strum-pick", 50, pick_scene);
+    base(); S.fx_strum = 40; fxpop(FXV_STRUM, 3, true); film("strum-knob", 30, still);
+    base(); S.fx_octaver = OCT_BOTH; fxpop(FXV_OCTAVER, 3, false); film("octaver", 30, still);
+    base(); S.fx_echo = 5; fxpop(FXV_ECHO, 2, true); film("echo", 60, still);
+    base(); S.fx_ratchet = 3; fxpop(FXV_RATCHET, 5, true); film("ratchet", 30, still);
+    base(); S.fx_gate = 8; fxpop(FXV_GATE, 4, true); film("gate", 50, still);
+    base(); S.fx_drift = 4; fxpop(FXV_DRIFT, 0, true); film("drift", 50, still);
+    base(); stut = 3; fxpop(FXV_STUTTER, 6, true); film("stutter", 50, still);
+    base(); S.fx_speed = 2; fxpop(FXV_SPEED, 7, true); film("speed", 40, still);
+    base(); S.fx_bloom = 4; fxpop(FXV_BLOOM, -1, false); film("bloom", 50, still);
+    base(); fxpop(FXV_MOD, -1, false); film("mod-wheel", 40, wheel_scene);
     base(); U.wheel_pick = true; U.shift = true; U.wheel_pos = 30; S.fx_octaver = OCT_UP1; shot("17-picker");
     base(); U.wheel_pick = true; U.shift = true; U.wheel_pos = 63; S.fx_gate = 4; shot("18-picker-2");
     base(); U.shift = true; U.pattern_q = 5; shot("19-patterns");
@@ -164,6 +227,8 @@ int main(int argc, char **argv)
     base(); notify(NOTIFY_NEW, "New part", "on track 5"); shot("37-note-new");
     base(); notify(NOTIFY_PROBLEM, "Memory full", "not saved"); shot("38-note-problem");
     base(); unsaved_shot = true; shot("01b-home-unsaved");
+    base(); U.track = 11; shot("01c-home-empty-track");
+    base(); U.track = 11; S.sound = (uint8_t)find_sound("Bali Gamelan"); shot("01d-home-long-name");
     base(); U.pattern_view = true; shot("40-pattern-view");
     base(); U.pattern_view = true; LOOP.recording = true; U.track = 9; LOOP.length = 4 * LOOP_BAR; LOOP.edits++; shot("41-pattern-view-rec");
     base(); U.gen_hold = true; U.gen_used = true; U.last_knob = 0; shot("21b-generator-voice");

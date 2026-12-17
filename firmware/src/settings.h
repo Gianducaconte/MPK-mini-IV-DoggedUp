@@ -29,8 +29,10 @@ typedef struct {
     uint8_t  fx_drift, fx_echo, fx_octaver, fx_strum, fx_ratchet, fx_gate, fx_harmony;
     int8_t   fx_shift;
     uint8_t  fx_speed, fx_accent;                    /* loop speed 0 half / 1 normal / 2 double; accent on/off */
+    uint8_t  fx_bloom;                               /* bloom layers 0..FX_BLOOM_MAX (the mod wheel plays it) */
     /* looper */
     uint8_t  loop_len, metronome;                    /* index in LOOP_LENS */
+    uint8_t  track_len[TRACKS];                      /* a track's own bars: 0 = the pattern's, n = LOOP_LENS[n - 1] */
     /* generator, per track (hold the (+) button) */
     gen_opts_t gen[TRACKS];
     uint8_t  gen_mut[TRACKS];                        /* mutate amount, % of the notes */

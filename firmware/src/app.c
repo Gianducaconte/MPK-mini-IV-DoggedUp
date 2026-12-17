@@ -88,6 +88,8 @@ static void loop_start(void);
 static void popup_track(const char *title, const char *value);
 static bool pattern_persist(void);
 static void pattern_apply(int pat);
+static void edit_open(void);
+static void edit_close(void);
 static void pattern_select(int pat);
 static void meta_apply(const pat_meta_t *m);
 static void do_copy_paste(void);
@@ -104,7 +106,7 @@ static void live_note(uint8_t track, uint8_t n, uint8_t v)
         looper_record(&LOOP, true);
     }
     uint8_t ch = S.track_ch[track & 15];
-    if (ch < 16) fx_note(ch, n, v, g_ms, live_from);
+    if (ch < 16) fx_note_trk(track & 15, ch, n, v, g_ms, live_from);
     bool was_full = LOOP.full;
     looper_input(&LOOP, track, n, v);
     if (LOOP.full && !was_full) popup("LOOP FULL", "not recording");
@@ -113,7 +115,7 @@ static void loop_out(uint8_t track, uint8_t n, uint8_t v, void *ctx)
 {
     (void)ctx;
     uint8_t ch = S.track_ch[track & 15];
-    if (ch < 16) fx_note(ch, n, v, g_ms, FXS_LOOP);
+    if (ch < 16) fx_note_trk(track & 15, ch, n, v, g_ms, FXS_LOOP);
 }
 static void arp_out(uint8_t n, uint8_t v, bool on, void *ctx)
 {
@@ -139,9 +141,50 @@ static void voice_stop(voice_t *v)
     for (int i = 0; i < v->n; i++) { if (v->to_arp) arp_note_off(&ARP, v->notes[i]); else live_note(v->ch, v->notes[i], 0); }
     v->held = false; v->n = 0;
 }
+/* ------------------------------------------------------------------ the wheel as a pick (wheel on Strum)
+ * The pads fret: a pad held sounds nothing and lays its chord out as six strings, low to high (its notes, then again an
+ * octave up). The wheel is the pick: moving it across a string plays that string, upwards from the low one, downwards
+ * from the high one; the faster the stroke, the harder. Letting go of the pad mutes the strings. */
+static voice_t sv[6];                                /* one voice per string */
+static uint8_t str_note[6], str_n;
+static int8_t fret_pad = -1;
+static uint32_t pick_ms;
+static bool pick_mode(void) { return U.wheel_fx == FXV_STRUM; }
+static void unfret(void) { for (int i = 0; i < 6; i++) voice_stop(&sv[i]); fret_pad = -1; str_n = 0; U.strings = 0; }
+static void fret(int pad, const uint8_t *notes, int n)
+{
+    unfret();
+    uint8_t b[8]; int k = 0;                         /* the chord's notes, once each, low to high */
+    for (int i = 0; i < n; i++) {
+        int j = k; bool dup = false;
+        for (int m = 0; m < k; m++) dup |= b[m] == notes[i];
+        if (dup) continue;
+        while (j > 0 && b[j - 1] > notes[i]) { b[j] = b[j - 1]; j--; }
+        b[j] = notes[i]; k++;
+    }
+    for (int i = 0; i < 6 && k; i++) { int nn = b[i % k] + 12 * (i / k); if (nn > 127) break; str_note[str_n++] = (uint8_t)nn; }
+    fret_pad = (int8_t)pad; U.strings = str_n;
+}
+static void pick(uint8_t from, uint8_t to)
+{
+    if (!str_n || from == to) return;
+    uint32_t dt = g_ms - pick_ms; pick_ms = g_ms;
+    int d = to > from ? to - from : from - to, speed = dt ? d * 1000 / (int)dt : 2000;   /* wheel steps a second */
+    uint8_t vel = (uint8_t)clampi(40 + speed / 12, 30, 127);
+    bool up = to > from;
+    for (int k = 0; k < str_n; k++) {
+        int i = up ? k : str_n - 1 - k, at = (i + 1) * 128 / (str_n + 1);   /* string i sits at `at` on the wheel */
+        if (up ? !(from < at && to >= at) : !(to < at && from >= at)) continue;
+        voice_stop(&sv[i]);
+        voice_start(&sv[i], &str_note[i], 1, U.track, vel, false);
+        U.pluck_ms[i] = g_ms;
+    }
+}
+
 bool app_pad_held(void) { for (int i = 0; i < 16; i++) if (pv[i].held) return true; return false; }
 static void all_notes_off(void)
 {
+    unfret();
     for (int i = 0; i < 25; i++) voice_stop(&kv[i]);
     for (int i = 0; i < 16; i++) voice_stop(&pv[i]);
     arp_clear(&ARP);
@@ -169,7 +212,7 @@ static void set_track(int t)
     leave_channel(cur_ch(), S.track_ch[t]);
     U.track = (uint8_t)t;
     looper_new_pass(&LOOP);                          /* recording: each track is a part of its own, so undo takes one */
-    popup("TRACK", ""); U.pop_kind = POP_TRACK;     /* the screen shows the track, its channel, notes or not */
+    U.pop_until = g_ms;                              /* no page of its own: the main screen shows the track */
 }
 static void set_track_channel(int ch)
 {
@@ -253,8 +296,14 @@ static void sync_all(void)
     ARP.latch = S.arp_latch; ARP.accent = S.arp_accent; ARP.dirty = true;
     FX.drift = S.fx_drift; FX.shift = S.fx_shift; FX.echo = S.fx_echo; FX.octaver = S.fx_octaver; FX.strum_ms = S.fx_strum;
     FX.ratchet = S.fx_ratchet; FX.gate = S.fx_gate; FX.harmony = S.fx_harmony; FX.thin = 0; FX.accent = S.fx_accent ? 1 : 0;
+    FX.bloom = S.fx_bloom > FX_BLOOM_MAX ? FX_BLOOM_MAX : S.fx_bloom;
     FX.euclid = 0;
     if (LOOP.length != LOOP_LENS[S.loop_len % LOOP_LEN_COUNT]) looper_set_length(&LOOP, LOOP_LENS[S.loop_len % LOOP_LEN_COUNT]);
+    for (int t = 0; t < TRACKS; t++) {               /* tracks of their own length (SHIFT + K7) */
+        uint8_t b = S.track_len[t] > LOOP_LEN_COUNT ? 0 : S.track_len[t];
+        uint16_t want = b ? LOOP_LENS[b - 1] : 0;
+        if (LOOP.tlen[t] != want) looper_set_track_length(&LOOP, (uint8_t)t, want);
+    }
     LOOP.quant = 0;
     FX.theory = &T;
     g_din_out = S.din_out;
@@ -293,8 +342,8 @@ static void key_shift(int key)                       /* SHIFT + key: the labels 
         int i = 0; while (i < 6 && SWING[i] != S.arp_swing) i++;
         S.arp_swing = SWING[(i + 1) % 6]; snprintf(v, sizeof v, "%d%%", S.arp_swing); popup("ARP SWING", v);
     }
-    else if (key == 20) { U.pattern_view = !U.pattern_view; return; }   /* PATTERN: all 16 tracks on the screen */
-    else if (key == 21) { popup("EDIT PAGE", "Coming later"); return; }  /* EDIT: settings for every track (to decide) */
+    else if (key == 20) { U.pattern_view = true; return; }   /* PATTERN: all 16 tracks on the screen, while it is held */
+    else if (key == 21) { if (U.edit_page) edit_close(); else edit_open(); return; }   /* EDIT: every track at once */
     else if (key == 22) { do_mutate(true); return; }
     else if (key == 23) popup("PRINT FX", "coming later");
     else { S.clock_src = (uint8_t)((S.clock_src + 1) % CLK_SRC_COUNT); popup("CLOCK SOURCE", CLK_NAMES[S.clock_src]); }
@@ -309,7 +358,11 @@ static void key_on(int key, uint8_t vel)
     voice_start(&kv[key], &note, 1, U.track, curve(vel), S.arp_on);
     U.last_note = note; U.note_until = g_ms + 900;
 }
-static void key_off(int key) { voice_stop(&kv[key]); }
+static void key_off(int key)
+{
+    if (key == 20) U.pattern_view = false;          /* the PATTERN key let go: back to the screen as it was */
+    voice_stop(&kv[key]);
+}
 
 static void pad_on(int pad, uint8_t vel)
 {
@@ -326,7 +379,8 @@ static void pad_on(int pad, uint8_t vel)
     int n = pad_notes(pad, notes, name);
     if (S.full_level) vel = 127;
     voice_stop(&pv[pad]);
-    voice_start(&pv[pad], notes, n, U.track, curve(vel), S.arp_on);
+    if (pick_mode()) { voice_start(&pv[pad], notes, 0, U.track, 1, false); fret(pad, notes, n); }   /* held, silent */
+    else voice_start(&pv[pad], notes, n, U.track, curve(vel), S.arp_on);
     snprintf(U.chord_name, sizeof U.chord_name, "%s", name);
     U.chord_fn = pad_fn[pad];
     U.chord_until = g_ms + 1500;
@@ -353,15 +407,15 @@ static int32_t loop_frac(void)
 }
 static uint16_t loop_raw_now(void)
 {
-    int32_t p = (loop_acc + loop_frac()) % (int32_t)LOOP.length;
-    return (uint16_t)(p < 0 ? p + LOOP.length : p);
+    int32_t C = looper_cycle(&LOOP), p = (loop_acc + loop_frac()) % C;   /* the round of the longest track */
+    return (uint16_t)(p < 0 ? p + C : p);
 }
 static uint16_t loop_now(void)
 {
     uint16_t raw = loop_raw_now();
     if (!stutter) return raw;
-    uint32_t L = STUTTER_LEN[stutter], off = ((uint32_t)raw + LOOP.length - stut_start) % LOOP.length;
-    return (uint16_t)((stut_start + off % L) % LOOP.length);
+    uint32_t C = looper_cycle(&LOOP), L = STUTTER_LEN[stutter], off = ((uint32_t)raw + C - stut_start) % C;
+    return (uint16_t)((stut_start + off % L) % C);
 }
 static void stutter_set(uint8_t s)
 {
@@ -377,13 +431,13 @@ static void loop_start_at(int32_t acc, bool hold)
     loop_acc = acc; loop_acc_ms = g_ms; loop_hold = hold; stutter = 0;
     uint16_t now = loop_now();
     last_raw = now;
-    LOOP.pos = (uint16_t)((now + LOOP.length - 1) % LOOP.length);
+    LOOP.pos = (uint16_t)((now + looper_cycle(&LOOP) - 1) % looper_cycle(&LOOP));
     looper_advance(&LOOP, now);
 }
 static void loop_start(void) { loop_start_at(0, false); }
 static void loop_seek(int32_t acc, bool hold)
 {
-    int32_t len = LOOP.length, want = acc % len; if (want < 0) want += len;
+    int32_t len = looper_cycle(&LOOP), want = acc % len; if (want < 0) want += len;
     int32_t d = (int32_t)loop_raw_now() - want;
     if (d > len / 2) d -= len; else if (d < -len / 2) d += len;
     int32_t tol = 2 * (int32_t)loop_step();
@@ -409,6 +463,8 @@ static bool track_has_notes(uint8_t t)
 }
 bool app_track_has_notes(int t) { return track_has_notes((uint8_t)(t & 15)); }
 static int gen_chord(int pad, uint8_t *out) { char nm[16]; return pad_notes(pad, out, nm); }
+/* the generator works on LOOP.length: for a track of its own length, that length for the time of the call */
+static uint16_t len_in(uint8_t t) { uint16_t g = LOOP.length; LOOP.length = looper_len_of(&LOOP, t); return g; }
 static void evolve_lap(void)                         /* at every loop wrap: evolving tracks change a little */
 {
     if (LOOP.recording || !U.evolve) return;
@@ -417,30 +473,33 @@ static void evolve_lap(void)                         /* at every loop wrap: evol
         if (++evolve_laps[t] < EVOLVE_LAPS[S.gen_evolve[t] & 3]) continue;
         evolve_laps[t] = 0;
         int pct = S.gen_mut[t] / 2; if (pct < 4) pct = 4;
+        uint16_t g = len_in((uint8_t)t);
         gen_mutate(&LOOP, &T, (uint8_t)t, pct, g_ms * 2246822519u + LOOP.edits + (uint32_t)t);
+        LOOP.length = g;
     }
 }
 static void loop_update_inner(void)
 {
-    uint16_t raw = loop_raw_now();
-    if (U.pattern_q >= 0 && raw < last_raw) {        /* wrapped: switch to the queued pattern on the boundary */
-        looper_advance(&LOOP, (uint16_t)(LOOP.length - 1));   /* the old loop plays to its end */
+    uint16_t raw = loop_raw_now(), G = LOOP.length;  /* G: the pattern's length; tracks may go round longer */
+    if (U.pattern_q >= 0 && raw % G < last_raw % G) {   /* the pattern came round: switch to the queued one there */
+        uint16_t C = looper_cycle(&LOOP);
+        looper_advance(&LOOP, (uint16_t)((raw - raw % G + C - 1) % C));   /* the old one plays to the boundary */
         int q = U.pattern_q;
         if (pattern_persist()) {                     /* the old one goes to flash (written while this one plays) */
             pattern_apply(q);
             stutter = 0;
-            loop_acc = (int32_t)raw - loop_frac();   /* the new pattern starts on this boundary */
-            LOOP.pos = (uint16_t)(LOOP.length - 1);
+            loop_acc = (int32_t)(raw % G) - loop_frac();   /* the new pattern starts on this boundary */
+            LOOP.pos = (uint16_t)(looper_cycle(&LOOP) - 1);
             raw = loop_raw_now();
             char v[24]; snprintf(v, sizeof v, "P%d%s", q + 1, looper_empty(&LOOP) ? " (empty)" : ""); popup("PATTERN", v);
         } else U.pattern_q = -1;                     /* memory full: stay (popup from pattern_persist) */
         last_raw = raw;
     }
-    if (raw < last_raw) evolve_lap();
+    if (raw % LOOP.length < last_raw % LOOP.length) evolve_lap();
     last_raw = raw;
-    uint16_t now = loop_now();
-    if (stutter && now < LOOP.pos && LOOP.pos - now < LOOP.length / 2)
-        LOOP.pos = (uint16_t)((stut_start + LOOP.length - 1) % LOOP.length);
+    uint16_t now = loop_now(), C = looper_cycle(&LOOP);
+    if (stutter && now < LOOP.pos && LOOP.pos - now < C / 2)
+        LOOP.pos = (uint16_t)((stut_start + C - 1) % C);
     looper_advance(&LOOP, now);
 }
 static void loop_update(void)                        /* loop events landing together are strummed as one chord */
@@ -516,7 +575,9 @@ static void popup_track(const char *title, const char *value)   /* popup tagged 
 static void do_generate(void)
 {
     snap_take();
+    uint16_t g = len_in(U.track);
     bool whole = gen_generate_opts(&LOOP, &T, gen_chord, U.track, g_ms * 2654435761u + LOOP.edits, &S.gen[U.track]);
+    LOOP.length = g;
     if (!LOOP.playing) loop_start();
     popup_track(whole ? "GENERATE" : "LOOP FULL", whole ? "new part" : "part cut short");
 }
@@ -525,8 +586,11 @@ static void do_mutate(bool all)
     if (!all && !track_has_notes(U.track)) { popup_track("MUTATE", "track empty"); return; }
     snap_take();
     for (int t = 0; t < TRACKS; t++)
-        if ((all || t == U.track) && track_has_notes((uint8_t)t))
+        if ((all || t == U.track) && track_has_notes((uint8_t)t)) {
+            uint16_t g = len_in((uint8_t)t);
             gen_mutate(&LOOP, &T, (uint8_t)t, S.gen_mut[t], g_ms * 2246822519u + LOOP.edits + (uint32_t)t);
+            LOOP.length = g;
+        }
     if (all) popup("MUTATE ALL", "every track varied"); else popup_track("MUTATE", "varied");
 }
 static void do_clear_track(void)
@@ -557,7 +621,7 @@ static int8_t clip_from = -1;                        /* the track copied from, -
 static void do_copy_paste(void)                      /* SHIFT + EDIT key: once = copy the track, again = paste */
 {
     if (clip_from < 0 || clip_from == U.track) {
-        clip_n = 0; clip_len = LOOP.length;
+        clip_n = 0; clip_len = looper_len_of(&LOOP, U.track);
         for (int i = 0; i < LOOP.n && clip_n < CLIP_MAX; i++)
             if (LOOP.ev[i].ch == U.track) { clip[clip_n].pos = LOOP.ev[i].pos; clip[clip_n].note = LOOP.ev[i].note; clip[clip_n].vel = LOOP.ev[i].vel; clip_n++; }
         if (!clip_n) { popup_track("COPY TRACK", "track empty"); clip_from = -1; return; }
@@ -569,7 +633,7 @@ static void do_copy_paste(void)                      /* SHIFT + EDIT key: once =
     snap_take();
     looper_replace_channel(&LOOP, U.track);
     for (int i = 0; i < clip_n && LOOP.n < LOOP_MAX_EVENTS - 8; i++)
-        looper_insert(&LOOP, (uint16_t)(clip[i].pos % LOOP.length), U.track, clip[i].note, clip[i].vel);
+        looper_insert(&LOOP, clip[i].pos, U.track, clip[i].note, clip[i].vel);   /* wrapped to the track's length */
     looper_new_pass(&LOOP);
     char v[24]; snprintf(v, sizeof v, "T%d -> T%d", clip_from + 1, U.track + 1);
     clip_from = -1;
@@ -650,6 +714,7 @@ static int load_pattern(int pat, uint8_t copy)      /* into the loop and the set
 }
 static void pattern_apply(int pat)                   /* make `pat` current (stopped, or at the loop boundary) */
 {
+    if (U.edit_page) edit_close();
     settle_save();
     if (LOOP.recording) looper_record(&LOOP, false);
     for (int i = 0; i < 16; i++) voice_stop(&pv[i]);
@@ -859,6 +924,118 @@ int gen_page_item(int k, const char **name, char *value, int vlen, bool brief)
     return 8;
 }
 
+/* ------------------------------------------------------------------ pattern edit page (SHIFT + EDIT key)
+ * Eight settings over every track of the pattern. They work on the notes as they were when the page opened (kept in
+ * SNAP, sorted by track, note and time so each note finds its note-off), so a knob turned back undoes its part; leaving
+ * the page keeps the result, and UNDO then takes the whole edit back. Pitch leaves tracks on channel 10 (drums) alone. */
+typedef struct { int8_t pitch, nudge; uint8_t velo, swing, grid, loose, thin; uint16_t len; } edit_t;
+static const edit_t ED_NEUTRAL = { 0, 0, 100, 50, 0, 0, 0, 100 };
+static edit_t ED;
+static uint32_t ed_seed;
+static const uint8_t GRID_UNITS[5] = { 0, 96, 48, 24, 12 };
+static const char *const GRID_NAMES[5] = { "Off", "1/4", "1/8", "1/16", "1/32" };
+static uint32_t ed_hash(uint32_t x) { x ^= x >> 16; x *= 0x7feb352dU; x ^= x >> 15; x *= 0x846ca68bU; x ^= x >> 16; return x; }
+static bool ev_after(const loop_ev_t *a, const loop_ev_t *b)
+{
+    if (a->ch != b->ch) return a->ch > b->ch;
+    if (a->note != b->note) return a->note > b->note;
+    return a->pos > b->pos;
+}
+static void edit_sort(void)                          /* shell sort: SNAP by track, note, time */
+{
+    static const uint16_t GAPS[] = { 701, 301, 132, 57, 23, 10, 4, 1 };
+    for (int g = 0; g < 8; g++)
+        for (int i = GAPS[g]; i < SNAP.n; i++) {
+            loop_ev_t t = SNAP.ev[i]; int j = i;
+            for (; j >= GAPS[g] && ev_after(&SNAP.ev[j - GAPS[g]], &t); j -= GAPS[g]) SNAP.ev[j] = SNAP.ev[j - GAPS[g]];
+            SNAP.ev[j] = t;
+        }
+}
+static void edit_build(void)
+{
+    for (int t = 0; t < TRACKS; t++) looper_release_channel(&LOOP, (uint8_t)t);
+    int loose_t = ED.loose * 12 / 100, loose_v = ED.loose / 5;
+    LOOP.n = 0; LOOP.hidden = 0;
+    for (int g0 = 0, g1; g0 < SNAP.n; g0 = g1) {     /* one group: the same note on the same track */
+        for (g1 = g0; g1 < SNAP.n && SNAP.ev[g1].ch == SNAP.ev[g0].ch && SNAP.ev[g1].note == SNAP.ev[g0].note; g1++) {}
+        int L = looper_len_of(&LOOP, SNAP.ev[g0].ch & 15);   /* the track's own round */
+        for (int k = g0; k < g1; k++) {
+            const loop_ev_t *e = &SNAP.ev[k];
+            if (!e->vel || !looper_ev_visible(e)) continue;
+            int len = LOOP_PPQN / 4, off = -1;       /* its note-off: the next one of the group, round the loop */
+            for (int j = 1; j < g1 - g0; j++) {
+                const loop_ev_t *f = &SNAP.ev[g0 + (k - g0 + j) % (g1 - g0)];
+                if (!f->vel) { off = f->pos; len = (f->pos - e->pos + L) % L; if (!len) len = L; break; }
+            }
+            if (e->pos >= L) {                       /* past the track's end (it was longer): kept as it was */
+                if (off > e->pos && LOOP.n + 2 <= LOOP_MAX_EVENTS) { LOOP.ev[LOOP.n++] = *e; LOOP.ev[LOOP.n] = *e; LOOP.ev[LOOP.n].pos = (uint16_t)off; LOOP.ev[LOOP.n++].vel = 0; }
+                continue;
+            }
+            uint32_t h = ed_hash(ed_seed ^ (uint32_t)k);
+            if (ED.thin && h % 100 < ED.thin) continue;
+            int pos = e->pos;
+            if (ED.grid) { int g = GRID_UNITS[ED.grid]; pos = (pos + g / 2) / g * g; }
+            if (ED.swing > 50 && ((pos + 12) / 24) & 1) pos += (ED.swing - 50) * 48 / 100;   /* the off-beat 16ths, later */
+            if (loose_t) pos += (int)((h >> 8) % (uint32_t)(2 * loose_t + 1)) - loose_t;
+            pos = ((pos + ED.nudge * LOOP_PPQN / 16) % L + L) % L;   /* nudge: 1/64 notes */
+            len = len * ED.len / 100; len = len < 1 ? 1 : len > L - 1 ? L - 1 : len;
+            uint8_t tr = e->ch & 15;
+            int note = S.track_ch[tr] == 9 ? e->note : clampi(e->note + ED.pitch, 0, 127);
+            int v = e->vel * ED.velo / 100;
+            if (loose_v) v += (int)((h >> 20) % (uint32_t)(2 * loose_v + 1)) - loose_v;
+            if (LOOP.n + 2 > LOOP_MAX_EVENTS) break;
+            LOOP.ev[LOOP.n++] = (loop_ev_t){ (uint16_t)pos, (uint8_t)note, (uint8_t)clampi(v, 1, 127), tr, e->layer };
+            LOOP.ev[LOOP.n++] = (loop_ev_t){ (uint16_t)((pos + len) % L), (uint8_t)note, 0, tr, e->layer };
+        }
+    }
+    LOOP.edits++;
+}
+static void edit_open(void)
+{
+    if (LOOP.recording) looper_record(&LOOP, false);
+    snap_take(); edit_sort();
+    ED = ED_NEUTRAL; ed_seed = g_ms * 2654435761u;
+    U.edit_page = true; U.arp_page = false; U.last_knob = -1;
+}
+static void edit_close(void)
+{
+    U.edit_page = false;
+    if (memcmp(&ED, &ED_NEUTRAL, sizeof ED)) notify(NOTIFY_DONE, "Pattern edited", "UNDO takes it back");
+    ED = ED_NEUTRAL;
+}
+static void edit_knob(int k, int d)
+{
+    U.last_knob = (int8_t)k;
+    switch (k) {
+    case 0: ED.pitch = (int8_t)clampi(ED.pitch + d, -12, 12); break;
+    case 1: ED.velo = (uint8_t)clampi(ED.velo + d * 5, 25, 200); break;
+    case 2: ED.len = (uint16_t)clampi(ED.len + d * 5, 25, 400); break;
+    case 3: ED.swing = (uint8_t)clampi(ED.swing + d, 50, 75); break;
+    case 4: step_enum(k, d, &ED.grid, 0, 4); break;
+    case 5: ED.loose = (uint8_t)clampi(ED.loose + d * 5, 0, 100); break;
+    case 6: ED.thin = (uint8_t)clampi(ED.thin + d * 5, 0, 90); break;
+    default: ED.nudge = (int8_t)clampi(ED.nudge + d, -16, 16); break;
+    }
+    edit_build();
+}
+int edit_page_item(int k, const char **name, char *value, int vlen, bool brief)
+{
+    static const char *const N[8] = { "PITCH", "VELO", "LEN", "SWING", "GRID", "LOOSE", "THIN", "NUDGE" };
+    (void)brief;
+    *name = N[k & 7];
+    switch (k) {
+    case 0: snprintf(value, (size_t)vlen, ED.pitch ? "%+d" : "0", ED.pitch); break;
+    case 1: snprintf(value, (size_t)vlen, "%d%%", ED.velo); break;
+    case 2: snprintf(value, (size_t)vlen, "%d%%", ED.len); break;
+    case 3: snprintf(value, (size_t)vlen, "%d%%", ED.swing); break;
+    case 4: snprintf(value, (size_t)vlen, "%s", GRID_NAMES[ED.grid % 5]); break;
+    case 5: snprintf(value, (size_t)vlen, "%d%%", ED.loose); break;
+    case 6: snprintf(value, (size_t)vlen, "%d%%", ED.thin); break;
+    default: snprintf(value, (size_t)vlen, ED.nudge ? "%+d/64" : "0", ED.nudge); break;
+    }
+    return 8;
+}
+
 static void set_loop_len(uint8_t i)
 {
     S.loop_len = i;
@@ -876,6 +1053,7 @@ static void knob(int k, int d)
         U.page_sel = (uint8_t)t;
         return;
     }
+    if (U.edit_page) { edit_knob(k, d); return; }
     if (U.gen_hold) {                                /* holding (+): this track's generator settings */
         gen_opts_t *g = &S.gen[U.track];
         uint8_t b;
@@ -917,7 +1095,11 @@ static void knob(int k, int d)
         case 3: S.fx_strum = (uint8_t)clampi(S.fx_strum + d, 0, 60); popup_fx(FXV_STRUM, 3); break;
         case 4: step_enum(k, d, &S.fx_gate, 0, GATE_PATTERNS - 1); popup_fx(FXV_GATE, 4); break;
         case 5: step_enum(k, d, &S.fx_ratchet, 0, 4); popup_fx(FXV_RATCHET, 5); break;
-        case 6: { uint8_t st = stutter; step_enum(k, d, &st, 0, 4); stutter_set(st); popup_fx(FXV_STUTTER, 6); } return;
+        case 6: {                                    /* the current track's own bars (stutter: on the mod wheel) */
+            uint8_t b = S.track_len[U.track];
+            if (step_enum(k, d, &b, 0, LOOP_LEN_COUNT)) { S.track_len[U.track] = b; sync_all(); loop_moved(); }
+            popup_track("TRACK BARS", b ? LOOP_LEN_NAMES[b - 1] : "As pattern");
+            return; }
         case 7: step_enum(k, d, &S.fx_speed, 0, 2); popup_fx(FXV_SPEED, 7); break;
         }
         sync_all();
@@ -937,49 +1119,58 @@ static void knob(int k, int d)
     sync_all();
 }
 
-/* ------------------------------------------------------------------ mod wheel: CC 1, or one MIDI effect
- * SHIFT + wheel picks (the list rolls with the wheel, bottom = plain CC 1); let go of SHIFT and the wheel plays only
- * that effect, from its lowest setting at the bottom to its highest at the top. Power on: plain CC 1. */
+/* ------------------------------------------------------------------ mod wheel: CC 1, one MIDI effect, or nothing
+ * SHIFT + wheel picks (the list rolls with the wheel, bottom = plain CC 1, top = off); let go of SHIFT and the wheel
+ * plays only that effect, from its lowest setting at the bottom to its highest at the top. Strum makes the wheel a pick
+ * (above). Power on: plain CC 1. */
 static int fx_steps(int fx)
 {
     switch (fx) {
     case FXV_STRUM: return 61;            case FXV_OCTAVER: return OCT_COUNT;  case FXV_ECHO: return 8;
     case FXV_RATCHET: return 5;           case FXV_GATE: return GATE_PATTERNS; case FXV_DRIFT: return 8;
     case FXV_SHIFT: return 15;            case FXV_HARMONY: return HARM_COUNT; case FXV_STUTTER: return 5;
+    case FXV_BLOOM: return FX_BLOOM_MAX + 1;
     default: return 3;                                                        /* speed */
     }
 }
-static int fx_get(int fx)
+/* The note effects on the wheel act on one track: the one it was last moved on. They stand in, on that track only,
+ * for the pattern's setting (the knobs'); the wheel's own setting is not saved. Stutter and speed move the loop's
+ * clock, so they stay for the whole pattern. */
+static uint8_t *fx_field(int fx)
 {
     switch (fx) {
-    case FXV_STRUM: return S.fx_strum;    case FXV_OCTAVER: return S.fx_octaver; case FXV_ECHO: return S.fx_echo;
-    case FXV_RATCHET: return S.fx_ratchet; case FXV_GATE: return S.fx_gate;    case FXV_DRIFT: return S.fx_drift;
-    case FXV_SHIFT: return S.fx_shift + 7; case FXV_HARMONY: return S.fx_harmony; case FXV_STUTTER: return stutter;
-    default: return S.fx_speed;
+    case FXV_OCTAVER: return &S.fx_octaver; case FXV_ECHO: return &S.fx_echo;  case FXV_RATCHET: return &S.fx_ratchet;
+    case FXV_GATE: return &S.fx_gate;       case FXV_DRIFT: return &S.fx_drift; case FXV_SHIFT: return (uint8_t *)&S.fx_shift;
+    case FXV_HARMONY: return &S.fx_harmony; case FXV_BLOOM: return &S.fx_bloom; default: return NULL;
     }
 }
-static void fx_set(int fx, int i)
+static const uint8_t FXW_OF[FXV_COUNT] = { [FXV_OCTAVER] = FXW_OCTAVER, [FXV_ECHO] = FXW_ECHO, [FXV_RATCHET] = FXW_RATCHET,
+    [FXV_GATE] = FXW_GATE, [FXV_DRIFT] = FXW_DRIFT, [FXV_SHIFT] = FXW_SHIFT, [FXV_HARMONY] = FXW_HARMONY, [FXV_BLOOM] = FXW_BLOOM };
+static uint8_t wheel_val;                            /* the wheel's setting of its effect, as the byte in S */
+void app_wheel_swap(void)                            /* the screen draws the wheel's setting: swap it in, then back */
 {
-    switch (fx) {
-    case FXV_STRUM: S.fx_strum = (uint8_t)i; break;     case FXV_OCTAVER: S.fx_octaver = (uint8_t)i; break;
-    case FXV_ECHO: S.fx_echo = (uint8_t)i; break;       case FXV_RATCHET: S.fx_ratchet = (uint8_t)i; break;
-    case FXV_GATE: S.fx_gate = (uint8_t)i; break;       case FXV_DRIFT: S.fx_drift = (uint8_t)i; break;
-    case FXV_SHIFT: S.fx_shift = (int8_t)(i - 7); break; case FXV_HARMONY: S.fx_harmony = (uint8_t)i; break;
-    case FXV_STUTTER: stutter_set((uint8_t)i); return;  default: S.fx_speed = (uint8_t)i; break;
-    }
-    sync_all();
+    uint8_t *f = fx_field(U.wheel_fx);
+    if (f) { uint8_t t = *f; *f = wheel_val; wheel_val = t; }
 }
+static void wheel_free(void) { FX.wheel_track = FX_NO_TRACK; FX.wheel_fx = FXW_NONE; wheel_val = 0; }
 static void wheel_move(uint8_t v)
 {
+    uint8_t was = U.wheel_pos;
     U.wheel_pos = v;
     if (U.shift) {                                   /* picking: nothing is sent */
         int sel = v * FXV_COUNT / 128;
         U.wheel_pick = true; U.wheel_fx = (uint8_t)(sel < FXV_COUNT ? sel : FXV_COUNT - 1);
         return;
     }
+    if (U.wheel_fx == FXV_OFF) return;
     if (U.wheel_fx == FXV_MOD) { if (cur_ch() < 16) midi3((uint8_t)(0xB0 | cur_ch()), 1, v); popup_fx(FXV_MOD, -1); return; }
+    if (U.wheel_fx == FXV_STRUM) { pick(was, v); popup_fx(FXV_STRUM, -1); return; }
     int i = v * fx_steps(U.wheel_fx) / 128;
-    if (i != fx_get(U.wheel_fx)) fx_set(U.wheel_fx, i);
+    if (fx_field(U.wheel_fx)) {                      /* on this track only */
+        wheel_val = (uint8_t)(U.wheel_fx == FXV_SHIFT ? i - 7 : i);
+        FX.wheel_track = U.track; FX.wheel_fx = FXW_OF[U.wheel_fx]; FX.wheel_val = (int8_t)wheel_val;
+    } else if (U.wheel_fx == FXV_STUTTER) stutter_set((uint8_t)i);
+    else if (S.fx_speed != i) { S.fx_speed = (uint8_t)i; sync_all(); }
     popup_fx(U.wheel_fx, -1);
 }
 
@@ -1026,7 +1217,7 @@ static void button(int b, bool down)
     if (b == BTN_SHIFT) {                            /* SHIFT leaves a page; let go after picking: what the wheel plays */
         U.shift = down;
         if (down && U.page) U.page = PAGE_NONE;
-        if (!down && U.wheel_pick) { U.wheel_pick = false; popup_fx(U.wheel_fx, -1); }
+        if (!down && U.wheel_pick) { U.wheel_pick = false; if (!pick_mode()) unfret(); wheel_free(); popup_fx(U.wheel_fx, -1); }
         return;
     }
     if (b == BTN_OVERDUB && !down) {                 /* (+) released: a tap generates, a hold only set things */
@@ -1044,6 +1235,7 @@ static void button(int b, bool down)
         if (b != BTN_BANK) U.page = PAGE_NONE;       /* any other button leaves the page and does its own job */
     }
     if (U.arp_page && b != BTN_ARP && b != BTN_LATCH) U.arp_page = false;   /* any other button leaves the arp page */
+    if (U.edit_page) edit_close();                   /* and the edit page (UNDO then takes the edit back) */
     switch (b) {
     case BTN_OCT_DOWN: case BTN_OCT_UP:
         if (U.shift) { if (b == BTN_OCT_DOWN) page_open(PAGE_SETUP); else pattern_save_now(); return; }   /* OCT+: SAVE */
@@ -1127,7 +1319,9 @@ void app_event(const input_ev_t *e)
     case EV_KEY_ON:  key_on(e->a, e->b); break;
     case EV_KEY_OFF: key_off(e->a); break;
     case EV_PAD_ON:  pad_on(e->a + (U.bank_b ? 8 : 0), e->b); break;
-    case EV_PAD_OFF: voice_stop(&pv[e->a]); voice_stop(&pv[e->a + 8]); break;
+    case EV_PAD_OFF: voice_stop(&pv[e->a]); voice_stop(&pv[e->a + 8]);
+                     if (fret_pad >= 0 && (fret_pad & 7) == e->a) unfret();   /* the fret let go: the strings stop */
+                     break;
     case EV_PAD_PRESSURE: if (cur_ch() < 16 && !S.arp_on) midi3((uint8_t)(0xD0 | cur_ch()), e->b, 0); break;
     case EV_KNOB: knob(e->a, e->d); break;
     case EV_ENC:

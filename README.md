@@ -3,10 +3,11 @@
 Open firmware for the Akai MPK mini IV, from the makers of OPENMPK3 (the mk3 firmware): keys locked to a scale,
 chord pads, a looper, MIDI effects and generative ideas, plus an analog clock in/out mod.
 
-**Status: early work, playable.** Build 0.16: keys and 16 chord pads in a key and scale or style, 16 tracks each on its
-own MIDI channel, arp, note repeat, MIDI effects (one of them on the mod wheel), a looper with generate / mutate /
-evolve per track, the clock in/out jacks of the TE1 mod, and 16 patterns saved in flash, kept as sets on the computer
-over USB. The screen is orange with smooth type and shows each effect as a small picture.
+**Status: early work, playable.** Build 0.17: keys and 16 chord pads in a key and scale or style, 16 tracks each on its
+own MIDI channel, arp, note repeat, MIDI effects (one of them on the mod wheel, which can also strum the chord held on
+the pads like a pick, or bloom it), a looper with generate / mutate / evolve per track and an edit page over all its
+tracks, the clock in/out jacks of the TE1 mod, and 16 patterns saved in flash, kept as sets on the computer over USB.
+The screen is orange with smooth type and shows each effect as a small moving picture.
 The control mapping may still change.
 
 ## Layout
@@ -25,6 +26,7 @@ The control mapping may still change.
 ## Credits
 - The IV's pin map, display start-up sequence and update protocol are documented in
   [open-mpk4](https://github.com/giusmarci/open-mpk4) by giusmarci (MIT), which this project uses as a hardware reference.
+  The Bloom effect follows open-mpk4's.
 - TinyUSB (MIT), ArteryTek AT32F402/405 headers (BSD 3-Clause), Arm CMSIS (Apache 2.0).
 - Screen type: Barlow by The Barlow Project Authors (SIL Open Font License 1.1), rendered into `firmware/src/fonts.c`.
 

@@ -37,14 +37,25 @@ static void release_where(looper_t *l, int layer, int note, int ch)    /* -1 = a
     }
 }
 
+uint16_t looper_cycle(const looper_t *l)
+{
+    uint16_t c = l->length;
+    for (int t = 0; t < 16; t++) if (l->tlen[t] > c) c = l->tlen[t];
+    return c;
+}
 void looper_set_length(looper_t *l, uint16_t len)
 {
     if (len < LOOP_PPQN) len = LOOP_PPQN;
     l->length = len;
-    if (l->pos >= len) l->pos = (uint16_t)(l->pos % len);
+    l->pos = (uint16_t)(l->pos % looper_cycle(l));
+}
+void looper_set_track_length(looper_t *l, uint8_t ch, uint16_t len)
+{
+    l->tlen[ch & 15] = len && len < LOOP_PPQN ? LOOP_PPQN : len;
+    l->pos = (uint16_t)(l->pos % looper_cycle(l));
 }
 
-static uint16_t wrap(const looper_t *l, int p) { p %= l->length; if (p < 0) p += l->length; return (uint16_t)p; }
+static uint16_t wrap(int len, int p) { p %= len; if (p < 0) p += len; return (uint16_t)p; }
 
 /* ---- event memory ---- */
 void looper_commit(looper_t *l)                      /* drop the hidden events */
@@ -63,7 +74,7 @@ static bool room(looper_t *l, int k)                 /* space for k more events 
 static void add(looper_t *l, uint16_t pos, uint8_t ch, uint8_t note, uint8_t vel)
 {
     if (!room(l, 1)) return;
-    l->ev[l->n++] = (loop_ev_t){ (uint16_t)(pos % l->length), note, vel, ch, l->layer };
+    l->ev[l->n++] = (loop_ev_t){ (uint16_t)(pos % looper_len_of(l, ch)), note, vel, ch, l->layer };
     l->edits++;
 }
 
@@ -72,9 +83,10 @@ void looper_insert(looper_t *l, uint16_t pos, uint8_t ch, uint8_t note, uint8_t 
 /* ---- recording ---- */
 static void add_off(looper_t *l, int i)              /* note-off for held[i]; never on the very spot of its note-on */
 {
-    uint16_t p = wrap(l, (int)l->pos + l->held[i].shift);
-    if (l->held[i].age >= l->length) p = wrap(l, l->held[i].at - 1);   /* held all the way round: sustain the loop */
-    else if (p == l->held[i].at) p = wrap(l, p + 1); /* a zero-length note would play as a note that never ends */
+    int len = looper_len_of(l, l->held[i].ch);       /* the track's own round */
+    uint16_t p = wrap(len, (int)l->pos + l->held[i].shift);
+    if (l->held[i].age >= len) p = wrap(len, l->held[i].at - 1);   /* held all the way round: sustain the loop */
+    else if (p == l->held[i].at) p = wrap(len, p + 1);  /* a zero-length note would play as a note that never ends */
     add(l, p, l->held[i].ch, l->held[i].note, 0);
 }
 static void close_held(looper_t *l, int ch)          /* store the note-off of held notes now; ch -1 = all */
@@ -122,12 +134,12 @@ void looper_input(looper_t *l, uint8_t ch, uint8_t note, uint8_t vel)
     if (vel) {
         /* only store a note-on whose note-off is sure to fit later, together with those of the notes already held */
         if (l->nheld >= 16 || !room(l, 2 + l->nheld)) return;
-        int shift = 0;
+        int shift = 0, len = looper_len_of(l, ch), at = l->pos % len;   /* where the track is in its own round */
         if (l->quant) {
-            int q = l->quant, p = l->pos, snapped = ((p + q / 2) / q) * q;
-            shift = snapped - p;
+            int q = l->quant, snapped = ((at + q / 2) / q) * q;
+            shift = snapped - at;
         }
-        uint16_t p = wrap(l, (int)l->pos + shift);
+        uint16_t p = wrap(len, at + shift);
         add(l, p, ch, note, vel);
         l->held[l->nheld].note = note; l->held[l->nheld].ch = ch; l->held[l->nheld].shift = (int16_t)shift;
         l->held[l->nheld].at = p; l->held[l->nheld].age = 0; l->nheld++;
@@ -157,21 +169,24 @@ static void fire(looper_t *l, const loop_ev_t *e)
 void looper_advance(looper_t *l, uint16_t np)
 {
     if (!l->playing) return;
-    np = (uint16_t)(np % l->length);
+    uint16_t C = looper_cycle(l);
+    np = (uint16_t)(np % C);
     if (np == l->pos) return;
     uint16_t a = l->pos;
-    bool wrapped = np < a;
-    uint16_t moved = (uint16_t)(wrapped ? np + l->length - a : np - a);
+    uint16_t moved = (uint16_t)(np < a ? np + C - a : np - a);
+    uint16_t len[16], at[16];                        /* each track's round and where it was in it */
+    for (int t = 0; t < 16; t++) { len[t] = looper_len_of(l, (uint8_t)t); at[t] = (uint16_t)(a % len[t]); }
     for (int i = 0; i < l->nheld; i++) l->held[i].age = (uint16_t)(l->held[i].age > 0xFFFF - moved ? 0xFFFF : l->held[i].age + moved);
     /* offs first, then ons, so back-to-back notes at the same position retrigger */
     for (int pass = 0; pass < 2; pass++)
         for (int i = 0; i < l->n; i++) {
             const loop_ev_t *e = &l->ev[i];
             if (!looper_ev_visible(e) || (pass == 0) != (e->vel == 0)) continue;
+            int t = e->ch & 15, d;
             bool in;
-            if (e->pos >= l->length) in = wrapped && !e->vel;   /* past the end of a shortened loop: offs close at
-                                                                   the loop end, ons stay silent */
-            else in = wrapped ? (e->pos > a || e->pos <= np) : (e->pos > a && e->pos <= np);
+            if (e->pos >= len[t]) in = !e->vel && at[t] + moved >= len[t];   /* past the end of a shortened track: offs
+                                                                               close at its end, ons stay silent */
+            else { d = (int)e->pos - at[t]; if (d <= 0) d += len[t]; in = d <= moved; }
             if (in) fire(l, e);
         }
     l->pos = np;
@@ -180,7 +195,7 @@ void looper_advance(looper_t *l, uint16_t np)
 void looper_jump(looper_t *l, uint16_t pos)
 {
     release_where(l, -1, -1, -1);
-    l->pos = (uint16_t)(pos % l->length);
+    l->pos = (uint16_t)(pos % looper_cycle(l));
 }
 
 /* ---- editing ---- */
