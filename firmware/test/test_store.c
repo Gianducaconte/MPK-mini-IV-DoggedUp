@@ -63,7 +63,7 @@ static void verify(const char *when)
 {
     static uint8_t buf[MAXPAT]; rec_t r;
     read_rec(REC_GLOBAL, 0, &r); CHECK(same_rec(&r, &glob), "%s: global record", when);
-    for (int p = 1; p <= NPROJ; p++) { read_rec(REC_PROJECT, (uint8_t)p, &r); CHECK(same_rec(&r, &proj[p]), "%s: project %d", when, p); }
+    for (int p = 1; p <= NPROJ; p++) { read_rec(REC_SETUP, (uint8_t)p, &r); CHECK(same_rec(&r, &proj[p]), "%s: project %d", when, p); }
     pat_bytes = 0;
     for (int p = 1; p <= NPROJ; p++) for (int i = 1; i <= 16; i++) {
         int n = read_pat((uint8_t)p, (uint8_t)i, buf);
@@ -85,7 +85,7 @@ static void resolve(void)                            /* after a cut: adopt what 
     static uint8_t buf[MAXPAT]; rec_t r;
     if (op == OP_GLOBAL || op == OP_PROJECT) {
         rec_t *m = op == OP_GLOBAL ? &glob : &proj[op_p];
-        read_rec(op == OP_GLOBAL ? REC_GLOBAL : REC_PROJECT, (uint8_t)(op == OP_GLOBAL ? 0 : op_p), &r);
+        read_rec(op == OP_GLOBAL ? REC_GLOBAL : REC_SETUP, (uint8_t)(op == OP_GLOBAL ? 0 : op_p), &r);
         CHECK(same_rec(&r, m) || same_rec(&r, &op_rec), "cut: record %d is neither old nor new", op_p);
         *m = r;
     } else if (op == OP_PATTERN) {
@@ -167,7 +167,7 @@ int main(int argc, char **argv)
                                          : MAXREC + 64;
         if (op == OP_GLOBAL) { ok = room_for(MAXREC + 64) && store_put(REC_GLOBAL, 0, 0, 0, 0, op_rec.d, (uint16_t)op_rec.len); if (ok) glob = op_rec; }
         else if (op == OP_PROJECT) {
-            ok = room_for(MAXREC + 64) && store_put(REC_PROJECT, (uint8_t)op_p, 0, 0, 0, op_rec.d, (uint16_t)op_rec.len);
+            ok = room_for(MAXREC + 64) && store_put(REC_SETUP, (uint8_t)op_p, 0, 0, 0, op_rec.d, (uint16_t)op_rec.len);
             if (ok) proj[op_p] = op_rec;
         } else if (op == OP_PATTERN) {
             ok = room_for(need) && write_pattern();

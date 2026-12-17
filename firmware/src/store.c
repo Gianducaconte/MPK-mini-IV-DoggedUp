@@ -65,7 +65,7 @@ static uint16_t *slot(uint8_t type, uint8_t proj, uint8_t item)
 {
     if (proj >= STORE_PROJECTS || item >= STORE_ITEMS) return NULL;
     if (type == REC_GLOBAL) return proj == 0 && item == 0 ? &idx[0][0] : NULL;
-    if (type == REC_PROJECT) return proj && item == 0 ? &idx[proj][0] : NULL;
+    if (type == REC_SETUP) return proj && item == 0 ? &idx[proj][0] : NULL;
     if (type == REC_PAT_HDR) return proj && item ? &idx[proj][item] : NULL;
     return NULL;
 }

@@ -13,6 +13,7 @@ enum { HARM_OFF = 0, HARM_3RD, HARM_4TH, HARM_5TH, HARM_6TH, HARM_3RD_DN, HARM_4
 extern const char *const HARMONY_NAMES[HARM_COUNT];
 extern const char *const OCTAVER_NAMES[OCT_COUNT];
 extern const char *const GATE_NAMES[GATE_PATTERNS];
+uint16_t fx_gate_bits(uint8_t gate);          /* the trance gate's 16 steps, bit 0 first (for the screen) */
 extern const char *const EUCLID_NAMES[EUCLID_PRESETS];
 
 typedef void (*fx_out_fn)(uint8_t ch, uint8_t note, uint8_t vel);   /* vel 0 = off */

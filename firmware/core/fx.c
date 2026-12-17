@@ -7,6 +7,7 @@ const char *const OCTAVER_NAMES[OCT_COUNT] = { "Off", "+1 oct", "-1 oct", "+2 oc
 const char *const GATE_NAMES[GATE_PATTERNS] = { "Off", "1/8 pulse", "1/4 pulse", "Offbeat", "Gallop", "Syncopated",
                                                 "Stutter", "Half bar", "Trance" };
 static const uint16_t GATE_PAT[GATE_PATTERNS] = { 0xFFFF, 0x5555, 0x1111, 0x4444, 0xDDDD, 0x2449, 0x5777, 0x00FF, 0x5D5D };
+uint16_t fx_gate_bits(uint8_t gate) { return GATE_PAT[gate < GATE_PATTERNS ? gate : 0]; }
 const char *const EUCLID_NAMES[EUCLID_PRESETS] = { "Off", "3 of 8", "5 of 8", "3 of 16", "5 of 16", "7 of 16", "9 of 16", "11 of 16" };
 static const uint8_t EUC_K[EUCLID_PRESETS] = { 0, 3, 5, 3, 5, 7, 9, 11 };
 static const uint8_t EUC_N[EUCLID_PRESETS] = { 0, 8, 8, 16, 16, 16, 16, 16 };

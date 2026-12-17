@@ -1,9 +1,11 @@
-/* MPK mini IV DoggedUp: TinyUSB glue (OTGFS1 = rhport 0) and the one SysEx the bring-up build answers. */
+/* MPK mini IV DoggedUp: TinyUSB glue (OTGFS1 = rhport 0) and incoming SysEx: Akai's update-mode command, and the
+ * project backup (backup.c). */
 #include "at32f402_405.h"
 #include "tusb.h"
 #include "board.h"
 #include "usb.h"
 #include "app.h"
+#include "backup.h"
 
 void OTGFS1_IRQHandler(void) { tud_int_handler(0); }
 uint32_t tusb_time_millis_api(void) { return g_ms; }
@@ -33,13 +35,14 @@ static void sysex_done(const uint8_t *m, int n)
         delay_ms(20);
         NVIC_SystemReset();
     }
+    if (n > 4 && m[1] == 0x7D) backup_sysex(m, n, g_ms);
 }
 
 bool usb_mounted(void) { return tud_mounted(); }
 
 void usb_poll(void)
 {
-    static uint8_t sx[16];
+    static uint8_t sx[BACKUP_MAX_SYSEX];
     static int n = -1;                   /* -1: not inside a SysEx */
     uint8_t p[4];
     tud_task();

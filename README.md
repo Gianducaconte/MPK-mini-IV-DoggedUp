@@ -3,15 +3,21 @@
 Open firmware for the Akai MPK mini IV, from the makers of OPENMPK3 (the mk3 firmware): keys locked to a scale,
 chord pads, a looper, MIDI effects and generative ideas, plus an analog clock in/out mod.
 
-**Status: early work.** Build 0.04 is a controls test: every key, pad, knob, wheel, button and LED works and plays
-plain MIDI over USB and DIN. The instrument itself (scales, chord pads, looper, generator, clock) comes next.
+**Status: early work, playable.** Build 0.15: keys and 16 chord pads in a key and scale or style, 16 tracks each on its
+own MIDI channel, arp, note repeat, MIDI effects, a looper with generate / mutate / evolve per track, the clock in/out
+jacks of the TE1 mod, and 16 patterns saved in flash, kept as sets on the computer over USB.
+The control mapping may still change.
 
 ## Layout
 - `firmware/core/`: the hardware-free music engine, shared with OPENMPK3 (scales, styles, arp, looper, effects,
-  generate). `cd firmware && make test` runs its unit tests on your computer.
-- `firmware/src/`: the IV's hardware layer (`board.c`, `inputs.c`) and, for now, the controls test (`testpage.c`).
+  generate). `cd firmware && make test` runs its unit tests on your computer, and the storage tests on a simulated
+  flash with thousands of power cuts.
+- `firmware/src/`: the IV's hardware layer (`board.c`, `inputs.c`, `flash.c`), the instrument (`app.c`, `ui.c`), the
+  storage (`store.c`, `project.c`) and the backup of the set over USB (`backup.c`). `firmware/extras/` keeps the
+  controls test and the TE1 pin finder from the bring-up.
 - `firmware/lib/`: TinyUSB and Artery's AT32F402/405 register headers (versions and licenses in `firmware/lib/README.md`).
-- `tools/`: get Akai's stock image, build a flashable image, flash it, back up the stock programs. See `tools/README.md`.
+- `tools/`: get Akai's stock image, build a flashable image, flash it, back up the stock programs and your DoggedUp
+  patterns as sets (every firmware update erases them). See `tools/README.md`.
 - `docs/BRINGUP.md`: the first bring-up build, which found the TE1 clock jack pins.
 
 ## Credits

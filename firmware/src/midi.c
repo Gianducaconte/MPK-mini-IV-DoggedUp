@@ -13,13 +13,34 @@ static uint8_t outq[OUTQ][4];
 static uint16_t outq_head, outq_tail;
 static uint16_t outq_count(void) { return (uint16_t)((outq_head + OUTQ - outq_tail) % OUTQ); }
 
+/* one SysEx reply (backup.c), as USB-MIDI packets, sent after the queued notes; USB only */
+#define SXQ ((420 + 2) / 3)
+static uint8_t sxq[SXQ][4];
+static uint16_t sxq_n, sxq_pos;
+
 void midi_flush(void)
 {
     while (outq_tail != outq_head && tud_midi_mounted()) {
         if (!tud_midi_packet_write(outq[outq_tail])) break;
         outq_tail = (uint16_t)((outq_tail + 1) % OUTQ);
     }
-    if (!tud_midi_mounted()) outq_tail = outq_head;  /* nobody listening on USB: don't let it fill up */
+    while (outq_tail == outq_head && sxq_pos < sxq_n && tud_midi_mounted()) {
+        if (!tud_midi_packet_write(sxq[sxq_pos])) break;
+        sxq_pos++;
+    }
+    if (!tud_midi_mounted()) { outq_tail = outq_head; sxq_pos = sxq_n; }   /* nobody listening on USB: drop it */
+}
+
+void midi_sysex(const uint8_t *m, int n)
+{
+    sxq_n = sxq_pos = 0;                             /* a newer reply replaces one not yet sent */
+    for (int i = 0; i < n && sxq_n < SXQ; i += 3) {
+        int left = n - i;
+        uint8_t *p = sxq[sxq_n++];
+        p[1] = m[i]; p[2] = left > 1 ? m[i + 1] : 0; p[3] = left > 2 ? m[i + 2] : 0;
+        p[0] = left > 3 ? 0x04 : left == 3 ? 0x07 : left == 2 ? 0x06 : 0x05;   /* CIN: continues / ends with 3, 2, 1 bytes */
+    }
+    midi_flush();
 }
 
 void midi3(uint8_t s, uint8_t a, uint8_t b)

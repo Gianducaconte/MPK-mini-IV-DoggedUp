@@ -22,10 +22,12 @@
 #define STORE_MAX_SECTORS  48
 #define STORE_MAX_PAYLOAD  ((STORE_SECTOR_WORDS - STORE_HDR_WORDS) * 4u)   /* 2024 bytes: a record never spans sectors */
 #define STORE_CHUNK_MAX    1000u                                /* pattern chunks: small, so copies waste little at sector ends */
-#define STORE_PROJECTS     100                                  /* 0 = global settings, 1..99 = projects */
-#define STORE_ITEMS        17                                   /* 0 = project record, 1..16 = patterns */
+#ifndef STORE_PROJECTS
+#define STORE_PROJECTS     2                                    /* 0 = device settings, 1 = the set of 16 patterns */
+#endif
+#define STORE_ITEMS        33                                   /* 0 = setup, 1..16 = saved patterns, 17..32 = working copies */
 
-enum { REC_GLOBAL = 1, REC_PROJECT = 2, REC_PAT_HDR = 3, REC_PAT_CHUNK = 4 };
+enum { REC_GLOBAL = 1, REC_SETUP = 2, REC_PAT_HDR = 3, REC_PAT_CHUNK = 4 };
 
 typedef struct {
     int n;                                           /* sectors */
@@ -37,7 +39,7 @@ typedef struct {
 
 void store_init(const store_flash_t *f);            /* scan everything, rebuild the index */
 
-/* newest record of a key (GLOBAL: proj 0 item 0; PROJECT: item 0; PAT_HDR: item 1-16). NULL if none or deleted.
+/* newest record of a key (GLOBAL: proj 0 item 0; SETUP: proj 1 item 0; PAT_HDR: proj 1 item 1-32). NULL if none or deleted.
  * *len = payload bytes, *sid = its save id */
 const uint8_t *store_find(uint8_t type, uint8_t proj, uint8_t item, uint16_t *len, uint32_t *sid);
 const uint8_t *store_find_chunk(uint8_t proj, uint8_t item, uint32_t sid, uint8_t chunk, uint16_t *len);

@@ -1,13 +1,16 @@
-/* MPK mini IV DoggedUp: host test of projects and patterns (src/project.c) on the simulated flash.
+/* MPK mini IV DoggedUp: host test of the set of 16 patterns (src/project.c) on the simulated flash.
  * Random loops (up to 2500 events, some hidden by undo) are saved a few words at a time and loaded back: same events
- * in the same order, same passes, same sound and bars; hidden ones left out. Loading a pattern while its save is still
- * being written reads the RAM copy. Power cuts during a save leave the pattern old or new, never mixed. Empty saves
- * delete. Project and device settings come back where they belong, and save-as copies all 16 patterns. */
+ * in the same order, same passes, same settings (key, sound, bars, tempo, effects as numbered fields) and evolving
+ * tracks; hidden ones left out. Each pattern's saved and working copies are kept apart. Loading a copy while its save
+ * is still being written reads the RAM copy. Power cuts during a save leave the copy old or new, never mixed. Empty
+ * saves and drops empty it. Settings a pattern lacks come back at their defaults. The setup and the device settings
+ * come back where they belong. */
 #include "simflash.h"
 #include "project.h"
 #include "settings.h"
 #include <stdio.h>
 #include <stdlib.h>
+#define SETTINGS_PADDING 1                          /* the last byte: the struct is padded to an even size (bpm is uint16_t) */
 
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; if (fails < 25) { printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); } } } while (0)
@@ -42,40 +45,44 @@ static bool same_loop(const looper_t *src, const looper_t *got)   /* got = what 
     }
     return j == got->n && got->hidden == 0;
 }
-static pat_meta_t random_meta(void)
+static pat_meta_t random_meta(void)                  /* random pattern settings, taken the way the app takes them */
 {
-    pat_meta_t m = { (uint8_t)(rnd() % 12), (uint8_t)(rnd() % 100), (uint8_t)(rnd() % 4), (uint8_t)(rnd() % 4), (uint8_t)(rnd() % 6) };
+    settings_t keep = S;
+    S.root = (uint8_t)(rnd() % 12); S.sound = (uint8_t)(rnd() % 100); S.voicing = (uint8_t)(rnd() % 4);
+    S.scale_chords = (uint8_t)(rnd() % 4); S.loop_len = (uint8_t)(rnd() % 6); S.bpm = (uint16_t)(40 + rnd() % 261);
+    S.fx_echo = (uint8_t)(rnd() % 8); S.fx_strum = (uint8_t)(rnd() % 61); S.fx_gate = (uint8_t)(rnd() % 9); S.fx_shift = (int8_t)(rnd() % 15 - 7);
+    pat_meta_t m; proj_meta_take(&m, (uint16_t)rnd());
+    S = keep;
     return m;
 }
-static bool same_meta(pat_meta_t a, pat_meta_t b) { return !memcmp(&a, &b, sizeof a); }
+static bool same_meta(pat_meta_t a, pat_meta_t b) { return a.evolve == b.evolve && a.len == b.len && !memcmp(a.s, b.s, a.len); }
 
-static bool save_all(uint8_t p, uint8_t pat, const looper_t *l, const pat_meta_t *m)   /* save, cleaning up if needed */
+static bool save_all(uint8_t pat, uint8_t copy, const looper_t *l, const pat_meta_t *m)   /* save, cleaning up if needed */
 {
-    int r = proj_pattern_save(p, pat, l, m);
-    if (r == 0) { proj_make_room(proj_pattern_need(l)); r = proj_pattern_save(p, pat, l, m); }
+    int r = proj_pattern_save(pat, copy, l, m);
+    if (r == 0) { proj_make_room(proj_pattern_need(l)); r = proj_pattern_save(pat, copy, l, m); }
     if (r <= 0) return false;
     while (proj_busy()) if (proj_poll(1 + (int)(rnd() % 64)) < 0) return false;
     return true;
 }
 
-/* model of what each pattern of projects 1-3 holds */
-#define NP 3
-static looper_t *model[NP + 1][PATTERNS];
-static pat_meta_t model_m[NP + 1][PATTERNS];
-static void model_set(int p, int pat, const looper_t *l, pat_meta_t m)
+/* model of what each copy of the 16 patterns holds */
+static looper_t *model[PATTERNS][2];
+static pat_meta_t model_m[PATTERNS][2];
+static void model_set(int pat, int copy, const looper_t *l, pat_meta_t m)
 {
-    if (!visible(l)) { free(model[p][pat]); model[p][pat] = NULL; return; }
-    if (!model[p][pat]) model[p][pat] = malloc(sizeof(looper_t));
-    *model[p][pat] = *l; model_m[p][pat] = m;
+    if (!visible(l)) { free(model[pat][copy]); model[pat][copy] = NULL; return; }
+    if (!model[pat][copy]) model[pat][copy] = malloc(sizeof(looper_t));
+    *model[pat][copy] = *l; model_m[pat][copy] = m;
 }
-static void check_pattern(int p, int pat, const char *when)
+static void check_pattern(int pat, int copy, const char *when)
 {
-    pat_meta_t m = { 0 };
-    int r = proj_pattern_load((uint8_t)p, (uint8_t)pat, &B, &m);
-    if (!model[p][pat]) CHECK(r == 0 && B.n == 0, "%s: %d.%d should be empty (r %d, n %d)", when, p, pat + 1, r, B.n);
-    else CHECK(r == 1 && same_loop(model[p][pat], &B) && same_meta(m, model_m[p][pat]), "%s: %d.%d differs (r %d)", when, p, pat + 1, r);
+    pat_meta_t m; memset(&m, 0, sizeof m);
+    int r = proj_pattern_load((uint8_t)pat, (uint8_t)copy, &B, &m);
+    if (!model[pat][copy]) CHECK(r == 0 && B.n == 0, "%s: P%d.%d should be empty (r %d, n %d)", when, pat + 1, copy, r, B.n);
+    else CHECK(r == 1 && same_loop(model[pat][copy], &B) && same_meta(m, model_m[pat][copy]), "%s: P%d.%d differs (r %d)", when, pat + 1, copy, r);
 }
-static void check_all(const char *when) { for (int p = 1; p <= NP; p++) for (int i = 0; i < PATTERNS; i++) check_pattern(p, i, when); }
+static void check_all(const char *when) { for (int i = 0; i < PATTERNS; i++) for (int c = 0; c < 2; c++) check_pattern(i, c, when); }
 
 int main(void)
 {
@@ -87,16 +94,16 @@ int main(void)
     for (int t = 0; t < 300; t++) {
         random_loop(&A, t % 10 == 0 ? LOOP_MAX_EVENTS : 400);
         pat_meta_t m = random_meta(), got;
-        int r = proj_pattern_save(1, 0, &A, &m);
-        if (r == 0) { proj_make_room(proj_pattern_need(&A)); r = proj_pattern_save(1, 0, &A, &m); }
+        int r = proj_pattern_save(0, PAT_WORK, &A, &m);
+        if (r == 0) { proj_make_room(proj_pattern_need(&A)); r = proj_pattern_save(0, PAT_WORK, &A, &m); }
         CHECK(r == 1, "round trip %d: save refused", t);
         if (proj_busy()) {                            /* mid-save: the load reads the RAM copy */
             proj_poll(10);
-            int lr = proj_pattern_load(1, 0, &B, &got);
+            int lr = proj_pattern_load(0, PAT_WORK, &B, &got);
             CHECK(lr == 1 && same_loop(&A, &B) && same_meta(got, m), "round trip %d: load during the save", t);
         }
         while (proj_busy()) CHECK(proj_poll(1 + (int)(rnd() % 50)) >= 0, "round trip %d: save failed", t);
-        int lr = proj_pattern_load(1, 0, &B, &got);
+        int lr = proj_pattern_load(0, PAT_WORK, &B, &got);
         if (visible(&A)) CHECK(lr == 1 && same_loop(&A, &B) && same_meta(got, m), "round trip %d: %d events back as %d (r %d)", t, visible(&A), B.n, lr);
         else CHECK(lr == 0 && B.n == 0, "round trip %d: empty save should read empty", t);
         if (visible(&A)) {
@@ -104,75 +111,95 @@ int main(void)
             CHECK(B.layer == ml, "round trip %d: next pass %d, want %d", t, B.layer, ml);
         }
     }
-    proj_pattern_save(1, 0, &(looper_t){ 0 }, &(pat_meta_t){ 0 });   /* empty: deletes */
-    CHECK(!proj_pattern_exists(1, 0), "an empty save deletes the pattern");
+    proj_pattern_save(0, PAT_WORK, &(looper_t){ 0 }, &(pat_meta_t){ 0 });   /* empty: deletes */
+    CHECK(!proj_pattern_has(0, PAT_WORK), "an empty save deletes the copy");
 
-    /* 2. many patterns in 3 projects, with power cuts during saves and cleanups */
+    /* 2. the 16 patterns saved again and again, with power cuts during saves and cleanups */
     long cuts = 0, saves = 0;
     for (int t = 0; t < 4000; t++) {
-        static int p, pat; static looper_t *old; static pat_meta_t m;
-        p = 1 + (int)(rnd() % NP); pat = (int)(rnd() % PATTERNS);
+        static int pat, copy; static looper_t *old; static pat_meta_t m;
+        pat = (int)(rnd() % PATTERNS); copy = (int)(rnd() % 2);
         random_loop(&A, rnd() % 4 == 0 ? 1200 : 150);
         if (rnd() % 8 == 0) A.n = A.hidden = 0;       /* empty: delete */
         m = random_meta();
-        old = model[p][pat];
+        old = model[pat][copy];
         sim_budget = rnd() % 3 == 0 ? (long)(rnd() % 2000) : -1;
         if (setjmp(sim_cut)) {                        /* power off and on */
             sim_budget = -1; cuts++;
             proj_init(&SIMF);
-            pat_meta_t gm; int r = proj_pattern_load((uint8_t)p, (uint8_t)pat, &B, &gm);
-            bool is_old = old ? (r == 1 && same_loop(old, &B) && same_meta(gm, model_m[p][pat])) : r == 0;
+            pat_meta_t gm; memset(&gm, 0, sizeof gm); int r = proj_pattern_load((uint8_t)pat, (uint8_t)copy, &B, &gm);
+            bool is_old = old ? (r == 1 && same_loop(old, &B) && same_meta(gm, model_m[pat][copy])) : r == 0;
             bool is_new = visible(&A) ? (r == 1 && same_loop(&A, &B) && same_meta(gm, m)) : r == 0;
-            CHECK(is_old || is_new, "cut: pattern %d.%d is neither old nor new (r %d)", p, pat + 1, r);
-            if (is_new && !is_old) model_set(p, pat, &A, m);
+            CHECK(is_old || is_new, "cut: pattern P%d.%d is neither old nor new (r %d)", pat + 1, copy, r);
+            if (is_new && !is_old) model_set(pat, copy, &A, m);
             check_all("after a cut");
             continue;
         }
-        bool ok = save_all((uint8_t)p, (uint8_t)pat, &A, &m);
+        bool ok = save_all((uint8_t)pat, (uint8_t)copy, &A, &m);
         sim_budget = -1;
-        CHECK(ok, "save %d.%d refused at %u of %u bytes", p, pat + 1, (unsigned)store_used_bytes(), (unsigned)store_capacity_bytes());
-        if (ok) { model_set(p, pat, &A, m); saves++; }
+        CHECK(ok, "save P%d.%d refused at %u of %u bytes", pat + 1, copy, (unsigned)store_used_bytes(), (unsigned)store_capacity_bytes());
+        if (ok) { model_set(pat, copy, &A, m); saves++; }
         if (t % 250 == 0) check_all("running");
     }
     check_all("end of part 2");
     proj_init(&SIMF); check_all("restarted");
 
-    /* 3. save-as: copy project 1 to 4 (4 had other patterns: they must go) */
-    random_loop(&A, 300); pat_meta_t m4 = random_meta();
-    CHECK(save_all(4, 5, &A, &m4) && proj_pattern_exists(4, 5), "project 4 pattern 6");
-    proj_make_room(store_used_bytes() / 2);
-    CHECK(proj_copy_patterns(1, 4), "copy project 1 to 4");
-    for (int i = 0; i < PATTERNS; i++) {
-        pat_meta_t ma, mb; looper_init(&A, sink, NULL);
-        int ra = proj_pattern_load(1, (uint8_t)i, &A, &ma), rb = proj_pattern_load(4, (uint8_t)i, &B, &mb);
-        CHECK(ra == rb && (ra != 1 || (same_loop(&A, &B) && same_meta(ma, mb))), "copy: pattern %d differs", i + 1);
-    }
-    CHECK(proj_pattern_mask(1) == proj_pattern_mask(4), "copy: same patterns stored (%04x / %04x)", proj_pattern_mask(1), proj_pattern_mask(4));
+    /* 3. dropping a working copy leaves the saved one; the masks follow */
+    int full = -1; for (int i = 0; i < PATTERNS; i++) if (model[i][PAT_WORK]) { full = i; break; }
+    CHECK(full >= 0 && proj_pattern_drop((uint8_t)full, PAT_WORK) && !proj_pattern_has((uint8_t)full, PAT_WORK), "drop a working copy");
+    if (full >= 0) { model_set(full, PAT_WORK, &(looper_t){ 0 }, (pat_meta_t){ 0 }); check_all("after a drop"); }
+    uint16_t mask = 0, unsaved = 0;
+    for (int i = 0; i < PATTERNS; i++) { if (model[i][0] || model[i][1]) mask |= (uint16_t)(1u << i); if (model[i][1]) unsaved |= (uint16_t)(1u << i); }
+    CHECK(proj_pattern_mask() == mask, "the mask of stored patterns (%04x, want %04x)", proj_pattern_mask(), mask);
+    CHECK(proj_unsaved_mask() == unsaved, "the mask of unsaved patterns (%04x, want %04x)", proj_unsaved_mask(), unsaved);
 
-    /* 4. settings: project fields per project, device fields across projects, pattern fields left to the pattern */
+    /* 3b. a pattern's settings: what it lacks comes back at its default; the setup's fields are not the pattern's */
     settings_defaults();
-    S.bpm = 97; S.track_ch[3] = 9; S.arp_rate = 6; S.gen[2].density = 77;      /* project */
+    S.fx_echo = 5; S.root = 3; S.track_ch[2] = 11;
+    pat_meta_t pm; proj_meta_take(&pm, 0x00F0);
+    S.fx_echo = 1; S.root = 7; S.fx_strum = 40; S.track_ch[2] = 4;
+    proj_meta_apply(&pm);
+    CHECK(S.fx_echo == 5 && S.root == 3 && S.fx_strum == 0 && S.track_ch[2] == 4, "pattern settings apply, the rest stays");
+    pat_meta_t none; memset(&none, 0, sizeof none);
+    S.fx_echo = 6; S.loop_len = 5; S.bpm = 150;
+    proj_meta_apply(&none);
+    CHECK(S.fx_echo == 0 && S.loop_len == 2 && S.bpm == 120 && S.track_ch[2] == 4, "no settings: the pattern's defaults");
+
+    /* 4. settings: the setup is shared, the device settings are their own, the pattern's (tempo, effects) stay the pattern's */
+    settings_defaults();
+    S.track_ch[3] = 9; S.arp_rate = 6; S.gen[2].density = 77;               /* setup */
     S.keymap = 1; S.vel_curve = 2; S.clk_out_ppqn = 3;                        /* device */
-    S.root = 5; S.loop_len = 4;                                               /* pattern */
-    CHECK(proj_save_project(2, 7, 0x0F0F), "save project 2");
-    CHECK(proj_save_global(2), "save global");
-    uint32_t pc = proj_project_crc(7, 0x0F0F), gc = proj_global_crc(2);
-    S.bpm = 120; S.track_ch[3] = 3; S.arp_rate = 1; S.gen[2].density = 10; S.keymap = 2; S.root = 9; S.loop_len = 1;
-    CHECK(proj_project_crc(7, 0x0F0F) != pc, "project change shows");
-    uint8_t pat = 0; uint16_t evo = 0;
-    CHECK(proj_load_project(2, &pat, &evo) == 1, "load project 2");
-    CHECK(S.bpm == 97 && S.track_ch[3] == 9 && S.arp_rate == 6 && S.gen[2].density == 77 && pat == 7 && evo == 0x0F0F,
-          "project 2 settings back");
-    CHECK(S.keymap == 2 && S.root == 9 && S.loop_len == 1, "project load keeps device and pattern settings");
+    S.root = 5; S.loop_len = 4; S.bpm = 97; S.fx_echo = 3;                    /* pattern */
+    CHECK(proj_save_setup(7), "save the setup");
+    CHECK(proj_save_global(), "save the device settings");
+    uint32_t sc = proj_setup_crc(7), gc = proj_global_crc();
+    S.track_ch[3] = 3; S.arp_rate = 1; S.gen[2].density = 10; S.fx_echo = 0; S.keymap = 2; S.root = 9; S.loop_len = 1; S.bpm = 120;
+    CHECK(proj_setup_crc(7) != sc, "a setup change shows");
+    CHECK(proj_setup_crc(7) == proj_setup_crc(7), "the setup crc is stable");
+    uint8_t pat = 0;
+    CHECK(proj_load_setup(&pat) == 1, "load the setup");
+    CHECK(S.track_ch[3] == 9 && S.arp_rate == 6 && S.gen[2].density == 77 && pat == 7, "the setup comes back");
+    CHECK(S.keymap == 2 && S.root == 9 && S.loop_len == 1 && S.bpm == 120 && S.fx_echo == 0, "loading the setup keeps device and pattern settings");
     S.keymap = 1;
-    CHECK(proj_project_crc(7, 0x0F0F) == pc, "project unchanged after load: same crc");
-    CHECK(proj_load_project(55, &pat, &evo) == 0 && S.bpm == 120 && S.track_ch[3] == 3 && S.keymap == 1 && pat == 0,
-          "new project: project defaults, device settings kept");
+    CHECK(proj_setup_crc(7) == sc, "setup unchanged after load: same crc");
     S.keymap = 0; S.vel_curve = 0; S.clk_out_ppqn = 0;
-    uint8_t proj = 1;
     proj_init(&SIMF);
-    CHECK(proj_load_global(&proj) && proj == 2 && S.keymap == 1 && S.vel_curve == 2 && S.clk_out_ppqn == 3, "device settings back");
-    CHECK(proj_global_crc(2) == gc, "global unchanged after load: same crc");
+    CHECK(proj_load_global() && S.keymap == 1 && S.vel_curve == 2 && S.clk_out_ppqn == 3, "device settings back");
+    CHECK(proj_global_crc() == gc, "device settings unchanged after load: same crc");
+
+    /* 5. every setting has a numbered field: a byte set anywhere in S comes back through pack + unpack, except the
+     *    struct's padding. A new setting without a field changes the count and fails here. */
+    int uncovered = 0; char where[200] = "";
+    for (size_t i = 0; i < sizeof(settings_t); i++) {
+        static uint8_t b[1024];
+        memset(&S, 0, sizeof S); ((uint8_t *)&S)[i] = 0xA5;
+        int n = settings_pack(b, sizeof b, SK_GLOBAL | SK_SETUP | SK_PATTERN);
+        memset(&S, 0, sizeof S);
+        settings_unpack(b, n, SK_GLOBAL | SK_SETUP | SK_PATTERN);
+        if (((uint8_t *)&S)[i] != 0xA5) { uncovered++; snprintf(where + strlen(where), sizeof where - strlen(where), " %zu", i); }
+    }
+    printf("settings: %zu bytes, %d not in a field (padding):%s\n", sizeof(settings_t), uncovered, where);
+    CHECK(uncovered == SETTINGS_PADDING, "settings: %d bytes outside the numbered fields, expected %d", uncovered, SETTINGS_PADDING);
 
     printf("project: 300 round trips, %ld pattern saves, %ld power cuts, %lu erases, %u of %u bytes in use\n",
            saves, cuts, sim_erases, (unsigned)store_used_bytes(), (unsigned)store_capacity_bytes());

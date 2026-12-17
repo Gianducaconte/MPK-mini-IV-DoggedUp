@@ -1,5 +1,5 @@
 /* MPK mini IV DoggedUp: the 160 x 80 colour screen. Main view (track, sound, key), chord and note views while
- * playing, popups for every change, the menu, the arp page, and the SAVE / LOAD / project setup pages. */
+ * playing, popups for every change, the menu, the arp page and the track setup page. */
 #include "app.h"
 #include "board.h"
 #include "gfx.h"
@@ -19,7 +19,7 @@
 #define DIM    RGB(80, 80, 80)
 #define ORANGE RGB(255, 150, 0)
 #define CYAN   RGB(40, 190, 255)
-static const uint16_t FN_COL[3] = { RGB(40, 120, 255), RGB(60, 220, 90), RGB(255, 130, 20) };   /* tonic, sub, dominant */
+static const uint16_t FN_COL[3] = { RGB(255, 140, 30), RGB(255, 214, 60), RGB(240, 50, 30) };   /* tonic orange, sub yellow, dominant red: as the pads */
 
 static int fit_scale(const char *s, int w, int maxs) { for (int sc = maxs; sc > 1; sc--) if (gfx_text_width(s, sc) <= w) return sc; return 1; }
 
@@ -30,9 +30,10 @@ static void top_bar(void)
     char b[24];
     gfx_fill(0, 0, LCD_W, 13, BAR);
     uint8_t ch = S.track_ch[U.track];
-    if (U.pattern_q >= 0) snprintf(b, sizeof b, "P%d>%d T%d", U.pattern + 1, U.pattern_q + 1, U.track + 1);
-    else if (ch < 16) snprintf(b, sizeof b, "P%d T%d CH%d", U.pattern + 1, U.track + 1, ch + 1);
-    else snprintf(b, sizeof b, "P%d T%d OFF", U.pattern + 1, U.track + 1);
+    const char *mark = app_unsaved() ? "*" : "";      /* * = changes not saved (SHIFT + OCT+ saves) */
+    if (U.pattern_q >= 0) snprintf(b, sizeof b, "P%d%s>%d T%d", U.pattern + 1, mark, U.pattern_q + 1, U.track + 1);
+    else if (ch < 16) snprintf(b, sizeof b, "P%d%s T%d CH%d", U.pattern + 1, mark, U.track + 1, ch + 1);
+    else snprintf(b, sizeof b, "P%d%s T%d OFF", U.pattern + 1, mark, U.track + 1);
     gfx_text(3, 3, b, 1, U.pattern_q >= 0 && ((g_ms / 250) & 1) ? ORANGE : WHITE);
     bool beat = (tempo_tick_count() % 24) < 4;
     snprintf(b, sizeof b, "%d%s", tempo_bpm_display(), tempo_clockin() ? "c" : tempo_external() ? "e" : "");
@@ -65,43 +66,17 @@ static void bottom_line(void)
     if (S.full_level) l += (size_t)snprintf(b + l, sizeof b - l, "FULL ");
     l += (size_t)snprintf(b + l, sizeof b - l, "%c", U.bank_b ? 'B' : 'A');
     gfx_text(3, LCD_H - 9, b, 1, GREY);
-    char r[12];                                      /* right: the project, or SAVING while a pattern is written */
-    if (app_saving()) snprintf(r, sizeof r, "SAVING"); else snprintf(r, sizeof r, "PRJ %02d", U.project);
-    gfx_text(LCD_W - gfx_text_width(r, 1) - 3, LCD_H - 9, r, 1, app_saving() ? ORANGE : GREY);
+    if (app_saving()) gfx_text(LCD_W - gfx_text_width("SAVING", 1) - 3, LCD_H - 9, "SAVING", 1, ORANGE);   /* a pattern is being written */
 }
 
-static void kb_text(char *b, int n, uint32_t bytes) { snprintf(b, (size_t)n, "%u.%u KB", (unsigned)(bytes / 1024), (unsigned)(bytes % 1024 * 10 / 1024)); }
 
-/* SAVE / LOAD: project number big, what it holds, the memory in use */
-static void project_page_draw(void)
-{
-    bool save = U.page == PAGE_SAVE;
-    char b[28];
-    gfx_fill(0, 0, LCD_W, 13, save ? RGB(130, 50, 10) : RGB(20, 90, 50));
-    gfx_text(3, 3, save ? "SAVE PROJECT" : "LOAD PROJECT", 1, WHITE);
-    uint32_t used = app_mem_used(), cap = app_mem_capacity(); if (!cap) cap = 1;
-    snprintf(b, sizeof b, "MEM %u%%", (unsigned)(used * 100 / cap));
-    gfx_text(LCD_W - gfx_text_width(b, 1) - 3, 3, b, 1, WHITE);
-    snprintf(b, sizeof b, "%02d", U.page_sel);
-    int x = gfx_text(6, 20, b, 3, ORANGE) + 10;
-    uint32_t pb = app_project_bytes(U.page_sel);
-    bool cur = U.page_sel == U.project;
-    gfx_text(x, 20, cur ? "this project" : pb ? "saved" : "empty", 1, cur ? CYAN : pb ? WHITE : GREY);
-    if (pb) { kb_text(b, sizeof b, pb); gfx_text(x, 31, b, 1, GREY); }
-    if (save && !cur && pb) gfx_text(x, 42, "gets replaced", 1, ORANGE);
-    if (!save && !cur && !pb) gfx_text(x, 42, "starts new", 1, GREY);
-    gfx_fill(3, 56, LCD_W - 6, 4, RGB(40, 40, 40));
-    gfx_fill(3, 56, (int)((uint32_t)(LCD_W - 6) * (used > cap ? cap : used) / cap), 4, used > cap * 9 / 10 ? RGB(255, 60, 60) : CYAN);
-    gfx_text(3, LCD_H - 9, save ? "turn: number  push: save" : "turn: number  push: load", 1, GREY);
-}
-
-/* PROJECT SETUP: the MIDI channel of 8 tracks (BANK B: T9-T16), the chosen one in orange */
+/* TRACK SETUP: the MIDI channel of 8 tracks (BANK B: T9-T16), the chosen one in orange */
 static void setup_page_draw(void)
 {
     char b[28];
     int base = U.bank_b ? 8 : 0;
     gfx_fill(0, 0, LCD_W, 13, RGB(70, 30, 90));
-    snprintf(b, sizeof b, "SETUP PRJ %02d  T%d-%d", U.project, base + 1, base + 8);
+    snprintf(b, sizeof b, "TRACK SETUP  T%d-%d", base + 1, base + 8);
     gfx_text(3, 3, b, 1, WHITE);
     for (int k = 0; k < 8; k++) {
         int t = base + k, x = (k & 3) * 40 + 2, y = k < 4 ? 17 : 43;
@@ -244,7 +219,6 @@ void ui_draw(void)
 {
     gfx_clear(BG);
     if (U.page == PAGE_SETUP) { setup_page_draw(); return; }
-    if (U.page) { project_page_draw(); return; }
     if (U.menu_open) { menu_draw(); return; }
     if (U.arp_page) { arp_page_draw(); return; }
     if (U.gen_hold && (U.gen_used || g_ms - U.gen_since > 300)) { gen_page_draw(); return; }

@@ -1,5 +1,6 @@
 /* MPK mini IV DoggedUp: settings. Three kinds, saved in flash by project.c: device-wide ones (the menu: keys, velocity,
- * clock and MIDI routing, octaves), the pattern's sound and bars, and everything else, which belongs to the project. */
+ * clock and MIDI routing, octaves), each pattern's own (key, scale or style, voicing, chord type, bars, tempo, MIDI
+ * effects), and the setup the 16 patterns share (track channels, generator, arp). */
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
@@ -38,5 +39,11 @@ typedef struct {
 
 extern settings_t S;
 void settings_defaults(void);
-void settings_copy_globals(settings_t *dst, const settings_t *src);   /* the device-wide fields */
-void settings_copy_pattern(settings_t *dst, const settings_t *src);   /* root, sound, voicing, chord type, bars */
+/* Saved settings are numbered fields (id, length, bytes), not a copy of the struct: a later firmware reads what it knows
+ * and keeps its defaults for the rest, so a project backup still loads after an update. Ids never change meaning. */
+enum { SK_GLOBAL = 1, SK_SETUP = 2, SK_PATTERN = 4 };     /* device-wide (menu), shared by the patterns, each pattern's */
+int  settings_pack(uint8_t *out, int max, uint8_t kinds);          /* fields of these kinds; bytes written, -1 = no room */
+bool settings_unpack(const uint8_t *in, int len, uint8_t kinds);    /* into S; unknown ids skipped; false = malformed */
+void settings_copy_kinds(settings_t *dst, const settings_t *src, uint8_t kinds);
+#define settings_copy_globals(d, s) settings_copy_kinds((d), (s), SK_GLOBAL)
+#define settings_copy_pattern(d, s) settings_copy_kinds((d), (s), SK_PATTERN)   /* key, sound, voicing, chords, bars, tempo, effects */
