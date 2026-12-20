@@ -21,7 +21,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ---
-Third-party code in firmware/lib/ keeps its own license:
-  firmware/lib/tinyusb          MIT (see firmware/lib/tinyusb/LICENSE)
-  firmware/lib/cmsis_device_f0  Apache-2.0 (see firmware/lib/cmsis_device_f0/LICENSE.md)
-  firmware/lib/cmsis_core       Apache-2.0 (see firmware/lib/cmsis_core/LICENSE.txt)
+Third-party parts keep their own licenses (details in firmware/lib/README.md):
+  firmware/lib/tinyusb                 MIT (firmware/lib/tinyusb/LICENSE)
+  firmware/lib/at32f402_405            ArteryTek AT32F402/405 headers, BSD 3-Clause (firmware/lib/at32f402_405/LICENSE.md)
+  firmware/lib/at32f402_405/cmsis      Arm CMSIS-Core headers, Apache-2.0 (firmware/lib/at32f402_405/cmsis/LICENSE-Apache-2.0.txt)
+  firmware/src/fonts.c                 glyphs rendered from Barlow, SIL Open Font License 1.1 (firmware/src/OFL-Barlow.txt)

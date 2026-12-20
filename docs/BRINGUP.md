@@ -16,7 +16,7 @@ Finds which TE1 header pin feeds which rear jack, without opening the case.
 1. **LED tester in the jack you measured as output.** It blinks brightly only while one of the two pins is named:
    that pin feeds the output jack. Write down which.
 2. **LED tester in the other jack.** Dark or very faint in both phases (10 kΩ in series): that's the input jack.
-   If instead it blinks brightly too, tell me before going further.
+   If it blinks brightly too, stop and check the wiring before going further.
 3. **Patch cable from output to input.** ECHO should go full and green while the output pin blinks. Note what it
    shows while the other pin blinks too (it depends on R27/R28; either result is useful).
 

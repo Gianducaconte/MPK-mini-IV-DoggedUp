@@ -1,10 +1,10 @@
-/* MPK mini IV DoggedUp: the application (build 0.13). Ported from OPENMPK3's app.c with the IV mapping
- * (.codex/MAPPING.md draft 10): keys (chromatic by default, or the scale), 16 chord pads (BANK B = colour versions of
- * chords 1-8), 16 tracks each on its own MIDI channel, arp, note repeat, tempo, MIDI effects, and the looper: every track
- * records its own part; (+) generates a new part on the current track with that track's generator settings, SHIFT + (+)
- * mutates it, holding (+) shows the settings (pad 1 = evolve). 16 patterns live in flash (project.c): SHIFT + pad
- * switches pattern at the loop end, SHIFT + OCT- sets the tracks' channels; everything is saved by itself when the loop
- * stops. Sets of 16 patterns are kept on the computer (tools/mpk_patterns.py). */
+/* MPK mini IV DoggedUp: the application. Ported from OPENMPK3's app.c with the IV mapping (docs/MANUAL.md): keys
+ * (chromatic by default, or the scale), 16 chord pads (BANK B = colour versions of chords 1-8), 16 tracks each on its
+ * own MIDI channel, arp, note repeat, tempo, MIDI effects, and the looper: every track records its own part; (+)
+ * generates a new part on the current track with that track's generator settings, SHIFT + (+) mutates it, holding (+)
+ * shows the settings (pad 1 = evolve). 16 patterns live in flash (project.c): SHIFT + pad switches pattern at the loop
+ * end, SHIFT + OCT- sets the tracks' channels; everything is saved by itself when the loop stops. Sets of 16 patterns
+ * are kept on the computer (tools/mpk_patterns.py). */
 #include "app.h"
 #include "board.h"
 #include "settings.h"
