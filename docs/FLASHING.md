@@ -3,15 +3,18 @@
 DoggedUp is installed through Akai's own bootloader over USB, the same way Akai's updater works. Nothing is soldered and
 the bootloader itself is never written, so you can always go back to Akai's firmware.
 
-There is no ready-made image to download. The image the keyboard accepts holds Akai's bootloader alongside DoggedUp, and
-Akai's code can't be shared here. You build the image yourself, from this repository and from Akai's public update,
-which `tools/get_stock_firmware.py` fetches for you.
+The image the keyboard accepts holds Akai's bootloader next to DoggedUp, and Akai's code can't be shared here. So each
+[release](https://github.com/Gianducaconte/MPK-mini-IV-DoggedUp/releases) carries only DoggedUp's own part,
+`doggedup-<version>-app.bin`, and `tools/mkimage.py` puts the full image together on your computer, with Akai's public
+update that `tools/get_stock_firmware.py` fetches for you. Or build everything from source.
 
 ## What you need
 
 - The MPK mini IV and a USB cable.
+- This repository: `git clone https://github.com/Gianducaconte/MPK-mini-IV-DoggedUp.git`, or the source zip of a
+  release. All commands below run from its top folder.
 - Python 3.11 or later, with `pip3 install hidapi mido python-rtmidi`.
-- To build: `make` and the Arm GCC toolchain (`arm-none-eabi-gcc`; built here with GNU Arm Embedded 10.3).
+- Only to build from source: `make` and the Arm GCC toolchain (`arm-none-eabi-gcc`; built here with GNU Arm Embedded 10.3).
   On macOS: `brew install --cask gcc-arm-embedded`. On Debian or Ubuntu: `sudo apt install gcc-arm-none-eabi make`.
 - On Linux, access to the keyboard's HID device (USB 09E8:005D) may need a udev rule.
 
@@ -36,13 +39,22 @@ python3 tools/mpk_backup.py
 
 They go to `backup/programs-YYYYMMDD-HHMMSS.syx`.
 
-**3. Build DoggedUp.**
+**3. Make the image**, from a release or from source. Either way you get `firmware/build/doggedup_full.bin`, a full
+256 KiB image.
+
+*From a release* (no compiler needed): download `doggedup-0.17-app.bin` from the
+[releases page](https://github.com/Gianducaconte/MPK-mini-IV-DoggedUp/releases), then:
+
+```bash
+mkdir -p firmware/build
+python3 tools/mkimage.py ~/Downloads/doggedup-0.17-app.bin firmware/build/doggedup_full.bin --version 00.17
+```
+
+*From source:*
 
 ```bash
 cd firmware && make && cd ..
 ```
-
-This gives `firmware/build/doggedup_full.bin`, a full 256 KiB image.
 
 **4. Check the image (dry run).** Nothing is sent to the keyboard.
 
@@ -76,7 +88,7 @@ Every flash erases the keyboard's patterns. So, with the old DoggedUp still runn
 python3 tools/mpk_patterns.py backup
 ```
 
-Then build and flash the new version (steps 3 to 6), and put the patterns back:
+Then make and flash the new version (steps 3 to 6), and put the patterns back:
 
 ```bash
 python3 tools/mpk_patterns.py restore backup/set-YYYYMMDD-HHMMSS.json --write

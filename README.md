@@ -63,12 +63,15 @@ an unmodified keyboard.
 
 ## Getting started
 
-You need the keyboard, Python 3.11 with `pip3 install hidapi mido python-rtmidi`, and the Arm GCC toolchain.
+You need the keyboard, this repository and Python 3.11 with `pip3 install hidapi mido python-rtmidi`. Download
+`doggedup-0.17-app.bin` from the [latest release](https://github.com/Gianducaconte/MPK-mini-IV-DoggedUp/releases/latest)
+(or build it yourself with the Arm GCC toolchain: `cd firmware && make`).
 
 ```bash
 python3 tools/get_stock_firmware.py      # once: Akai's stock image, read from Akai's public installer
 python3 tools/mpk_backup.py              # with Akai's firmware running: back up your programs
-cd firmware && make && cd ..             # build firmware/build/doggedup_full.bin
+mkdir -p firmware/build                  # DoggedUp + Akai's bootloader = the image the keyboard takes
+python3 tools/mkimage.py ~/Downloads/doggedup-0.17-app.bin firmware/build/doggedup_full.bin --version 00.17
 ```
 
 Unplug the keyboard, hold **SHIFT + UNDO** and plug it back in, then:
