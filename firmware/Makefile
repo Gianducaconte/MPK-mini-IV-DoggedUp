@@ -7,7 +7,7 @@ OBJCOPY = $(CROSS)objcopy
 SIZE    = $(CROSS)size
 TUSB    = lib/tinyusb/src
 AT32    = lib/at32f402_405
-VERSION ?= 00.17
+VERSION ?= 00.18
 
 # The define names the part for Artery's header. AT32F405RCT7_7 (LQFP64 7x7, 256 KiB) is the superset of the F402
 # registers; nothing here uses the F405-only high-speed USB, so the same build runs on either chip.
@@ -43,7 +43,7 @@ test:
 	@mkdir -p $(BUILD)
 	cc -std=c11 -Wall -Wextra -Icore test/test_core.c core/*.c -o $(BUILD)/test_core && $(BUILD)/test_core
 	cc -std=c11 -Wall -Wextra -Icore -DLOOP_MAX_EVENTS=2500 test/test_gen_opts.c core/*.c -o $(BUILD)/test_gen_opts && $(BUILD)/test_gen_opts
-	cc -std=c11 -O2 -Wall -Wextra -Isrc -DSTORE_PROJECTS=9 test/test_store.c src/store.c -o $(BUILD)/test_store && $(BUILD)/test_store 20000
+	cc -std=c11 -O2 -Wall -Wextra -Isrc -DSTORE_PROJECTS=9 test/test_store.c src/store.c -o $(BUILD)/test_store && $(BUILD)/test_store 20000 && $(BUILD)/test_store 4000 4
 	cc -std=c11 -O2 -Wall -Wextra -Isrc -Icore -Itest -DLOOP_MAX_EVENTS=2500 test/test_project.c src/project.c src/store.c src/settings.c core/*.c \
 	   -o $(BUILD)/test_project && $(BUILD)/test_project
 # the keyboard's storage + project backup on the computer (tools/test_projects.py talks to it)

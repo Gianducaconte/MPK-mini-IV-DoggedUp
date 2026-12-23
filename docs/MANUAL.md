@@ -1,4 +1,4 @@
-# DoggedUp manual (build 0.17)
+# DoggedUp manual (build 0.18)
 
 ![DoggedUp control layout](img/layout.png)
 
@@ -389,7 +389,7 @@ encoder again to close.
 
 ## 15. Saving, backups and updates
 
-- Patterns live in the keyboard's flash, about 82 KB in all. Empty patterns cost nothing.
+- Patterns live in the keyboard's flash, about 74 KB in all. Empty patterns cost nothing.
 - **Every firmware update erases them**, because Akai's updater wipes the whole application area. Back them up first:
   `python3 tools/mpk_patterns.py backup` saves the whole set (16 patterns, both copies, the setup and the menu
   settings) as a file on your computer, and `restore` puts it back. Sets from an older build restore on a newer one.

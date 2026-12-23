@@ -103,8 +103,9 @@ class MkImage(unittest.TestCase):
         self.assertEqual(M.parse_version('12.34'), (0x12, 0x34))
         for bad in ('FF.00', '1.2', '0a.00', '00.001', '00-01'): exits(self, M.parse_version, bad, want='version')
         exits(self, M.build, STOCK, fake_app(), (0xFF, 0x01), want='BCD')
-        img = M.build(STOCK, fake_app(M.APP_MAX), (0x01, 0x00))      # fills 0x0C000-0x27FFF exactly
-        self.assertEqual(img[0x28000:M.APP_VALID], b'\xff' * (M.APP_VALID - 0x28000))
+        img = M.build(STOCK, fake_app(M.APP_MAX), (0x01, 0x00))      # fills 0x0C000-0x29FFF exactly
+        self.assertEqual(img[0x2A000:M.APP_VALID], b'\xff' * (M.APP_VALID - 0x2A000))
+        self.assertEqual(F.problems(img, STOCK), [])                  # and the flasher takes it
 
     def test_refusals(self):
         exits(self, M.build, STOCK, fake_app(M.APP_MAX + 8), want='app is')

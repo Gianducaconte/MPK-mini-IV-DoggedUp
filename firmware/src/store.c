@@ -167,12 +167,16 @@ uint32_t store_room(void)
 uint32_t store_free_bytes(void)
 {
     int fs = free_sectors() - RESERVE;
+    if (fs < 0) return 0;                             /* a cut cleanup used some of the reserve: cleanup refills it first */
     return (W - free_off[head]) * 4u + (fs > 0 ? (uint32_t)fs * STORE_SECTOR_BYTES : 0);
 }
 
 /* room for nw words at the head, moving on to the next erased sector if needed */
 static bool reserve(uint32_t nw, bool may_use_reserve, uint32_t *out)
 {
+    /* Writing on while the reserve is short would let one power cut after another use it up, and then no cleanup could
+     * ever run again. A deletion may still go in: it is what makes room. */
+    if (!may_use_reserve && nw > STORE_HDR_WORDS && free_sectors() < RESERVE) return false;
     for (int tries = 0; tries < 2; tries++) {
         if (free_off[head] + nw <= W) {
             uint32_t vw = (uint32_t)head * W + free_off[head];

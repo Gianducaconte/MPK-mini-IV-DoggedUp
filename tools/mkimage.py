@@ -2,7 +2,7 @@
 """Pack a DoggedUp app binary into a full 256 KiB MPK mini IV image accepted by Akai's updater/bootloader.
 
   0x00000-0x0BFFF  Akai bootloader + its staged copy, byte for byte from the stock v1.41 image
-  0x0C000-0x27FFF  app (vector table at 0x0C000, at most 112 KiB; 0x28000-0x3EFFF is the firmware's saved data)
+  0x0C000-0x29FFF  app (vector table at 0x0C000, at most 120 KiB; 0x2A000-0x3EFFF is the firmware's saved data)
   ..      0x3F7FF  0xFF, except 0x38FFE-0x38FFF = 00 00 (app valid: 0xFF there keeps the bootloader in update mode)
   0x3F800-0x3FFFF  last page from stock (the bootloader keeps the unit's own header and, when the layout byte
                    matches, its settings); version (BCD) at 0x3FFF6, BE sum16 of bytes 0x00000-0x3FFFD at 0x3FFFE
@@ -22,7 +22,7 @@ BOOT_SHA256 = 'b35c71e617d8248d9cee69de22bb3646581821760a91a254ba1106029de8e0d6'
 
 FLASH, SIZE, PKT = 0x08000000, 0x40000, 16
 BOOT, STAGE_END = 0x6000, 0xC000          # bootloader 0x0000-0x5FFF, staged copy 0x6000-0xBFFF
-APP_OFF, APP_MAX = 0xC000, 0x1C000        # app region 0x0C000-0x27FFF (firmware/src/flash.h: data from 0x28000)
+APP_OFF, APP_MAX = 0xC000, 0x1E000        # app region 0x0C000-0x29FFF (firmware/src/flash.h: data from 0x2A000)
 APP_VALID = 0x38FFE                       # 2 bytes; 0xFF in either = the bootloader stays in update mode
 SETTINGS_BACKUP = 0x3F000                 # 0x3F000-0x3F7FF: the stock app's settings backup, never written by an update
 LAST_PAGE = 0x3F800                       # 0x3F800-0x3F82B: the unit's serials + wheel calibration, always kept
@@ -78,7 +78,7 @@ def build(stock, app, version=(0x00, 0x01)):
         sys.exit("stock image is not Akai's v1.41 file (SHA-256 mismatch)")
     if checksum(stock) != stored_checksum(stock):
         sys.exit('stock image: the checksum rule (BE sum16 of 0x00000-0x3FFFD) does not reproduce its stored value - stop')
-    if not 8 <= len(app) <= APP_MAX: sys.exit(f'app is {len(app)} bytes, must be 8..{APP_MAX} (0x0C000-0x27FFF)')
+    if not 8 <= len(app) <= APP_MAX: sys.exit(f'app is {len(app)} bytes, must be 8..{APP_MAX} (0x0C000-0x29FFF)')
     err = vector_error(app + bytes(8), 0, APP_OFF, APP_OFF + len(app))
     if err: sys.exit(f'app vector table looks wrong: {err}')
     if len(version) != 2 or any(b > 0x99 or b & 0x0F > 9 for b in version): sys.exit('version must be BCD, e.g. 00.01')

@@ -47,15 +47,18 @@ The pin map, the display start-up sequence and Akai's update protocol come from
 |---|---|
 | 0x00000-0x05FFF | Akai's bootloader. Never written |
 | 0x06000-0x0BFFF | The bootloader's staged copy: Akai's bytes, copied into every image by `mkimage.py` |
-| 0x0C000-0x27FFF | DoggedUp, at most 112 KiB (`ld/app.ld` refuses more) |
-| 0x28000-0x3EFFF | Saved data (`flash.h`), except the next line |
+| 0x0C000-0x29FFF | DoggedUp, at most 120 KiB (`ld/app.ld` refuses more) |
+| 0x2A000-0x3EFFF | Saved data (`flash.h`), except the next line |
 | 0x38800-0x38FFF | The app-valid sector: bytes 00 00 at 0x38FFE tell the bootloader to start the app |
 | 0x3F000-0x3FFFF | Akai's settings page: the unit's serial and wheel calibration. Read only |
 
 `flash.c` refuses any write or erase outside the saved-data area. Akai's bootloader erases 0x06000-0x3EFFF on every
 update, which is why every flash erases the patterns.
 
-Build 0.17 uses about 111.6 KiB of the 112 KiB and about 87 KiB of RAM (plus a 4 KiB stack).
+The saved data is 41 sectors of 2 KiB; 4 are held back for cleaning up, which leaves 74 KiB for patterns. Up to build
+0.17 the app ended at 0x27FFF and the saved data had 45 sectors (82 KiB).
+
+Build 0.18 uses about 109 KiB of the 120 KiB and about 85 KiB of RAM (plus a 4 KiB stack).
 
 ## Main loop
 

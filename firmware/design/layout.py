@@ -47,7 +47,7 @@ x = 62
 for label, colour in [('Black = press or turn', INK), ('Red = with SHIFT', RED), ('Blue = while holding (+)', BLUE)]:
     d.text((x, 214), label, font=F(34, 'Barlow-SemiBold'), fill=colour)
     x += d.textlength(label, font=F(34, 'Barlow-SemiBold')) + 60
-d.text((W - 60, 222), 'build 0.17', font=F(28, 'Barlow-Regular'), fill=GREY, anchor='ra')
+d.text((W - 60, 222), 'build 0.18', font=F(28, 'Barlow-Regular'), fill=GREY, anchor='ra')
 
 # ---------------------------------------------------------------- body
 d.rounded_rectangle(R(77, 96, 1835, 1068), radius=22, fill=PANEL, outline=EDGE, width=3)

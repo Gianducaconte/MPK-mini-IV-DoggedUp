@@ -10,6 +10,7 @@ damaged file is refused before anything is sent; the keyboard refuses damaged or
 left hanging, and a keyboard on another protocol is refused.
 """
 import contextlib, io, json, os, random, subprocess, sys, tempfile, unittest
+from unittest import mock
 
 sys.modules.update(mido=None, rtmidi=None)                  # any MIDI port opening fails: only the simulator is used
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -140,6 +141,15 @@ class T(unittest.TestCase):
         ev = bytearray(bytes.fromhex(pat['events'])); ev[3] ^= 0x10; pat['events'] = ev.hex()
         with self.assertRaisesRegex(P.Bad, 'damaged'): P.restore(P.Link(s), doc, log=quiet)
         self.assertEqual(s.sent, 0)
+
+    def test_set_too_big_changes_nothing(self):
+        a, b = self.sim((7, 6)), self.sim((9, 6))
+        sb = b.state()
+        doc, _ = self.backup(a)
+        small = {**P.info(P.Link(b)), 'capacity': 1024}         # as if the keyboard held only 1 KB
+        with mock.patch.object(P, 'info', return_value=small), self.assertRaisesRegex(P.Bad, 'nothing was sent'):
+            P.restore(P.Link(b), doc, log=quiet)
+        self.assertEqual(b.state(), sb)
 
     def test_settings_from_a_later_firmware(self):
         """An unknown numbered field (a newer firmware's) is carried along and skipped; the known ones load."""

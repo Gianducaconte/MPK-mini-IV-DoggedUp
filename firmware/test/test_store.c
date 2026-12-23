@@ -180,6 +180,9 @@ int main(int argc, char **argv)
             /* refusing is right only near the top: data + this write over 70% of the capacity */
             CHECK(store_used_bytes() + need > store_capacity_bytes() * 7 / 10, "stuck: refused %u bytes at %u of %u, free %u",
                   (unsigned)need, (unsigned)store_used_bytes(), (unsigned)store_capacity_bytes(), (unsigned)store_free_bytes());
+            /* and never for good: there is room, or cleanup can still make some */
+            CHECK(store_free_bytes() > 0 || store_gc_step(), "locked: no room and no cleanup at %u of %u",
+                  (unsigned)store_used_bytes(), (unsigned)store_capacity_bytes());
         }
         done_ops++;
         if (it % 500 == 0) { verify("running"); store_init(&SIMF); verify("after a clean restart"); }

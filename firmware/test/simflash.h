@@ -7,7 +7,7 @@
 #include <setjmp.h>
 #include <string.h>
 
-#define SIM_SECTORS 45
+#define SIM_SECTORS 41                               /* as many as the device has (src/flash.c) */
 static uint32_t SIM[SIM_SECTORS][STORE_SECTOR_WORDS];
 static long sim_budget = -1;                         /* -1 = no cut */
 static jmp_buf sim_cut;

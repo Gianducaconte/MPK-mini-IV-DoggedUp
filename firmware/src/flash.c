@@ -57,7 +57,7 @@ static const volatile uint32_t *map(uint32_t a) { return (const volatile uint32_
 
 #define SEC(base, i) ((base) + (i) * STORE_SECTOR_BYTES)
 const store_flash_t FLASH_STORE = {
-    .n = 45,
+    .n = 41,
     .addr = {
         SEC(FLASH_DATA_A0, 0),  SEC(FLASH_DATA_A0, 1),  SEC(FLASH_DATA_A0, 2),  SEC(FLASH_DATA_A0, 3),
         SEC(FLASH_DATA_A0, 4),  SEC(FLASH_DATA_A0, 5),  SEC(FLASH_DATA_A0, 6),  SEC(FLASH_DATA_A0, 7),
@@ -66,15 +66,14 @@ const store_flash_t FLASH_STORE = {
         SEC(FLASH_DATA_A0, 16), SEC(FLASH_DATA_A0, 17), SEC(FLASH_DATA_A0, 18), SEC(FLASH_DATA_A0, 19),
         SEC(FLASH_DATA_A0, 20), SEC(FLASH_DATA_A0, 21), SEC(FLASH_DATA_A0, 22), SEC(FLASH_DATA_A0, 23),
         SEC(FLASH_DATA_A0, 24), SEC(FLASH_DATA_A0, 25), SEC(FLASH_DATA_A0, 26), SEC(FLASH_DATA_A0, 27),
-        SEC(FLASH_DATA_A0, 28), SEC(FLASH_DATA_A0, 29), SEC(FLASH_DATA_A0, 30), SEC(FLASH_DATA_A0, 31),
-        SEC(FLASH_DATA_A0, 32),
+        SEC(FLASH_DATA_A0, 28),
         SEC(FLASH_DATA_B0, 0),  SEC(FLASH_DATA_B0, 1),  SEC(FLASH_DATA_B0, 2),  SEC(FLASH_DATA_B0, 3),
         SEC(FLASH_DATA_B0, 4),  SEC(FLASH_DATA_B0, 5),  SEC(FLASH_DATA_B0, 6),  SEC(FLASH_DATA_B0, 7),
         SEC(FLASH_DATA_B0, 8),  SEC(FLASH_DATA_B0, 9),  SEC(FLASH_DATA_B0, 10), SEC(FLASH_DATA_B0, 11),
     },
     .map = map, .program = flash_program_word, .erase = flash_erase_sector,
 };
-_Static_assert(FLASH_DATA_A0 + 33u * STORE_SECTOR_BYTES == FLASH_DATA_A1, "region A is 33 sectors");
+_Static_assert(FLASH_DATA_A0 + 29u * STORE_SECTOR_BYTES == FLASH_DATA_A1, "region A is 29 sectors");
 _Static_assert(FLASH_DATA_B0 + 12u * STORE_SECTOR_BYTES == FLASH_DATA_B1, "region B is 12 sectors");
 _Static_assert(FLASH_DATA_A1 == 0x08038800u && FLASH_DATA_B0 == 0x08039000u, "never the app-valid sector 0x38800");
 _Static_assert(FLASH_DATA_B1 <= 0x0803F000u, "never the unit's own pages 0x3F000-0x3FFFF");

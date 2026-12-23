@@ -85,10 +85,10 @@ The full steps, updating without losing your patterns, and the way back to Akai'
 
 ## Status
 
-**Build 0.17: playable, used on one keyboard.** Every build is tried on the author's MPK mini IV before it is
-committed. The controls may still change between builds. Coming later: quantize (SHIFT + RECORD) and printing the
-effects into the notes (SHIFT + FREEZE key). DoggedUp uses nearly all of the 112 KiB of flash Akai's layout leaves for
-the app.
+**Build 0.17, the latest release: playable, used on one keyboard.** Every release is tried on the author's MPK mini IV
+first. The source here is build 0.18, tested on the computer but not yet on a keyboard. The controls may still change
+between builds. Coming later: quantize (SHIFT + RECORD) and printing the effects into the notes (SHIFT + FREEZE key).
+DoggedUp uses about 109 KiB of the 120 KiB of flash set aside for the app.
 
 ## Credits
 

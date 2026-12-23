@@ -30,7 +30,7 @@ bool app_unsaved(void) { return unsaved_shot; }
 const char *const LOOP_LEN_NAMES[LOOP_LEN_COUNT] = { "1/2 bar", "1 bar", "2 bars", "4 bars", "8 bars", "16 bars" };   /* as app.c */
 void app_wheel_swap(void) {}
 uint32_t app_mem_used(void) { return 28470; }
-uint32_t app_mem_capacity(void) { return 83968; }
+uint32_t app_mem_capacity(void) { return 75776; }
 bool app_track_has_notes(int t)
 {
     for (int i = 0; i < LOOP.n; i++) if (LOOP.ev[i].ch == t) return true;
@@ -236,7 +236,7 @@ int main(int argc, char **argv)
     base(); U.arp_page = true; S.arp_on = 1; U.last_knob = 3; shot("22c-arp-mode-other");
     base(); snprintf(U.pop_title, sizeof U.pop_title, "EDIT PAGE"); snprintf(U.pop_value, sizeof U.pop_value, "Coming later");
             U.pop_kind = POP_TEXT; U.pop_until = g_ms + 1000; shot("43-edit-later");
-    ui_splash("build 0.17", false); save("00-splash");
+    ui_splash("build 0.18", false); save("00-splash");
     base(); U.page = PAGE_SETUP; U.page_sel = 2; S.track_ch[2] = 9; S.track_ch[5] = CH_OFF; shot("25-setup");
     return 0;
 }

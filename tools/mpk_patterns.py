@@ -212,6 +212,9 @@ def restore(link, doc, only=None, include_global=True, include_setup=True, log=p
     need = sum(len(bytes.fromhex(c['events'])) + 64 for p in pats for c in doc['patterns'].get(str(p), {}).values())
     log(f'keyboard: DoggedUp {i["firmware"]}, {i["used_bytes"] / 1024:.1f} of {i["capacity"] / 1024:.0f} KB in use; '
         f'the restore brings {need / 1024:.1f} KB')
+    if need > i['capacity']:                       # before C_BEGIN: the keyboard keeps what it has
+        raise Bad(f'this set needs {need / 1024:.1f} KB and the keyboard holds {i["capacity"] / 1024:.0f} KB: nothing was sent. '
+                  'Restore some of its patterns with --only')
     link.ask(C_BEGIN)
     ok = False
     try:

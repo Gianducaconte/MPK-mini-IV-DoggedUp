@@ -1,6 +1,14 @@
 # Changelog
 
-Every build was tried on the author's MPK mini IV before it was committed.
+Every released build was tried on the author's MPK mini IV first.
+
+## 0.18 (not released, not yet tried on a keyboard)
+
+- 8 KiB more flash for the app: 120 KiB instead of 112, taken from the saved data, which now holds about 74 KB of
+  patterns instead of 82. Set backups from older builds restore as before.
+- Fixed: with the memory mostly full, several power cuts during its cleanup could lock it, so that nothing could be
+  saved or deleted until the next firmware update. New saves now wait until cleanup has its working room back.
+- `tools/mpk_patterns.py restore` refuses a set too big for the keyboard before it sends anything.
 
 ## 0.17 (2026-12-17)
 
